@@ -1,111 +1,128 @@
 # -*- coding: utf-8 -*-
 """
+Download a url (gzip and deflate are decompressed)
+
+Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
 SPDX-License-Identifier: MIT
 """
-
-# pylint: disable=too-many-lines,line-too-long
-#
 import time
 import zlib
 from contextlib import closing
-#
+
 try:
-    from urllib.parse import urlparse, urlencode
     from urllib.request import urlopen, Request
-    from urllib.error import HTTPError
-    from io import BytesIO
-    # from io import StringIO
-    PY2FOUND = False
-except ImportError:
-    from urlparse import urlparse
-    from urllib import urlencode
-    from urllib2 import urlopen, Request, HTTPError
-    from cStringIO import StringIO
-    PY2FOUND = True
+except ImportError:  # Python 2
+    from urllib2 import urlopen, Request
+
+DEFAULT_HEADER = {
+    'Accept-Encoding': 'gzip, deflate',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:98.0) Gecko/20100101 Firefox/98.0'
+}
 
 
 class WebResource(object):
     """
     Download url
-    
-    
+
     to (de-)compress deflate format, use wbits = -zlib.MAX_WBITS
     to (de-)compress zlib format, use wbits = zlib.MAX_WBITS
     to (de-)compress gzip format, use wbits = zlib.MAX_WBITS | 16
-
     """
 
-    def __init__(self, pAddon, pUrl, pHeader = None, pAbortHook = None, pProgressListener = None, pChunkSize=8192, pTimeout=10):
+    def __init__(self, pAddon, pUrl, pHeader=None, pAbortHook=None, pProgressListener=None, pChunkSize=8192, pTimeout=10):
+        """
+        Args:
+            pAddon(Kodi): the addon
+
+            pUrl(str): the url
+
+            pHeader(dict, optional): request headers, added to (or replacing) DEFAULT_HEADER
+
+            pAbortHook(function, optional): returns True to stop the download.
+                Default: Kodi's abortRequested
+
+            pProgressListener(function, optional): called with (bytes received, total bytes);
+                total is 0 without Content-Length. Default: updateProgress of the addon's progress dialog
+
+            pChunkSize(int, optional): bytes per read
+
+            pTimeout(int, optional): connection timeout in seconds
+        """
         self.addon = pAddon
         self.logger = pAddon.createLogger('WebResource')
-        self.abortHook = pAddon.getAbortHook()
-        self.progressListener = pAddon.getProgressDialog().updateProgress
+        self.abortHook = pAbortHook if pAbortHook is not None else pAddon.getAbortHook()
+        self.progressListener = pProgressListener if pProgressListener is not None else pAddon.getProgressDialog().updateProgress
         #
         self.connectionTimeout = pTimeout
         self.chunkSize = pChunkSize
-        if pHeader == None:
-            self.header = {
-                'Accept-Encoding':'gzip, deflate',
-                'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:98.0) Gecko/20100101 Firefox/98.0'
-            }
-        else:
-            self.header = pHeader    
+        self.header = dict(DEFAULT_HEADER)
+        if pHeader:
+            self.header.update(pHeader)
         #
         self.url = pUrl
         #
         self.startTime = 0
 
     def retrieveAsString(self):
-        #
+        """
+        Downloads the url.
+
+        Returns:
+            bytes: the (decompressed) content
+
+        Raises:
+            Exception: on abort (abortHook), HTTPError/URLError on network errors
+        """
         self.startTime = time.time()
         request = Request(self.url)
-        self.logger.debug('url {}',self.url)
+        self.logger.debug('url {}', self.url)
         #
-        for kkey,vvalue in list(self.header.items()):
+        for kkey, vvalue in list(self.header.items()):
             request.add_header(kkey, vvalue)
-            self.logger.debug('header {} {}',kkey,vvalue)
+            self.logger.debug('header {} {}', kkey, vvalue)
         #
         rsArrayBuffer = []
+        received = 0
         #
         with closing(urlopen(request, timeout=self.connectionTimeout)) as response:
             #
-            content_encoding = response.info().get('Content-Encoding')
-            self.logger.debug('content_encoding {}', content_encoding )
+            content_encoding = (response.info().get('Content-Encoding') or '').strip().lower()
+            self.logger.debug('content_encoding {}', content_encoding)
             #
-            content_length = response.info().get("Content-Length")
-            content_length = int(content_length) if content_length else self.chunkSize*100
-            self.logger.debug('content_length {}',content_length )
+            content_length = response.info().get('Content-Length')
+            try:
+                content_length = int(content_length) if content_length else 0
+            except ValueError:
+                content_length = 0
+            self.logger.debug('content_length {}', content_length)
             #
-            cycleCnt = 1
+            decomp = None
+            if content_encoding in ('gzip', 'x-gzip'):
+                decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
             #
-            if content_encoding == 'gzip':
-                decomp = zlib.decompressobj(16+zlib.MAX_WBITS)
-            elif content_encoding == 'deflate':
-                decomp = zlib.decompressobj(-zlib.MAX_WBITS)
-            else:
-                decomp = None
-            #
-            buffer=response.read(self.chunkSize)
-            #
-            while buffer and not self.abortHook():
-                if decomp:
-                    outstr = decomp.decompress(buffer)
-                else:
-                    outstr = buffer
-                #
-                rsArrayBuffer.append(outstr)
-                buffer=response.read(self.chunkSize)
-                cycleCnt += 1
-                self.progressListener(cycleCnt*self.chunkSize, content_length)
+            while True:
+                if self.abortHook():
+                    self.logger.info('aborted after {} byte(s) for {}', received, self.url)
+                    raise Exception('Reception interrupted.')
+                buffer = response.read(self.chunkSize)
+                if not buffer:
+                    break
+                received += len(buffer)
+                if content_encoding == 'deflate' and decomp is None:
+                    # zlib header (RFC 1950) or raw deflate (RFC 1951), both are sent as 'deflate'
+                    zlib_header = len(buffer) > 1 and (ord(buffer[0:1]) * 256 + ord(buffer[1:2])) % 31 == 0 \
+                        and ord(buffer[0:1]) & 0x0F == 8
+                    decomp = zlib.decompressobj(zlib.MAX_WBITS if zlib_header else -zlib.MAX_WBITS)
+                rsArrayBuffer.append(decomp.decompress(buffer) if decomp else buffer)
+                self.progressListener(received, content_length)
             #
             if decomp:
-                outstr = decomp.flush()
-                rsArrayBuffer.append(outstr)
+                rsArrayBuffer.append(decomp.flush())
             #
             outputString = b''.join(rsArrayBuffer)
             #
-        self.logger.debug('retrieveAsString {} bytes(s) in {} sec for {}', content_length, round(time.time() - self.startTime, 4), self.url)
+        self.logger.debug('retrieveAsString {} byte(s) ({} received) in {} sec for {}', len(outputString), received, round(time.time() - self.startTime, 4), self.url)
         return outputString
-            
+
     def _progressListener(self, pDone, pTotal):
         pass
