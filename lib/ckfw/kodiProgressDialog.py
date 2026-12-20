@@ -15,14 +15,15 @@ from .logger import getLogger
 class KodiProgressDialog(object):
     """ Kodi Progress Dialog Class """
 
-    def __init__(self, pAddon=None, pHeading=30003, pStep=10):
+    def __init__(self, pAddon=None, pHeading=addonPaths.PROGRESS_HEADING, pStep=10):
         """
         Args:
             pAddon(Kodi, optional): the addon (for localized texts and the logger).
                 Without it, the shared xbmcaddon.Addon object is used.
 
             pHeading(str|int, optional): default heading of create(),
-                a text or a numerical id of a localized text. Default 30003
+                a text or a numerical id of a localized text of the addon.
+                Default: 'Progress' of the framework (30900)
 
             pStep(int, optional): smallest change in percent that is passed to Kodi.
                 100 is always passed. Default 10

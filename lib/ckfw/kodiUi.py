@@ -11,6 +11,7 @@ import datetime
 import numbers
 import xbmcplugin
 import xbmcgui
+from . import addon as addonPaths
 from . import utils as pyUtils
 
 
@@ -59,7 +60,7 @@ class KodiUI(object):
             return None
 
     def __init__(self, pAddon, pContentType='video', pSortMethods=None, pCacheToDisc=False,
-                 pAiredFormat=30101, pModeParam='mode', pUrlParam='urlB64', pArtTypes=None,
+                 pAiredFormat=addonPaths.AIRED_FORMAT, pModeParam='mode', pUrlParam='urlB64', pArtTypes=None,
                  pPlotFromTitle=True, pLogger=None):
         """
         Args:
@@ -74,7 +75,8 @@ class KodiUI(object):
 
             pAiredFormat(str|int|None, optional): text put before the plot of items with
                 an air date, '{}' is the date. A text or a numerical id of a localized
-                text; None or '': nothing. Default 30101
+                text of the addon; None or '': nothing.
+                Default: 'Airdate: {0:s}[CR][CR]' of the framework (30901)
 
             pModeParam(str, optional): url parameter for the mode in addDirectories/addItems
 

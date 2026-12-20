@@ -20,6 +20,50 @@ import xbmcvfs
 
 from . import utils as pyUtils
 
+FRAMEWORK_ID = 'script.module.ckfw'
+
+
+class FrameworkString(int):
+    """
+    Id of a text in the strings.po of this framework (not of the addon).
+    The ids are at the top of the addon range (30900..30999), so they are easy to tell apart.
+    """
+
+
+# texts of the framework
+PROGRESS_HEADING = FrameworkString(30900)
+AIRED_FORMAT = FrameworkString(30901)
+
+# used if the framework is not installed as an addon (e.g. copied into an addon)
+_FRAMEWORK_FALLBACK = {
+    30900: u'Progress',
+    30901: u'Airdate: {0:s}[CR][CR]',
+}
+
+_frameworkLock = threading.Lock()
+_frameworkAddon = []
+
+
+def _getFrameworkAddon():
+    """ The Addon object of this framework, None if it is not installed (created once) """
+    if not _frameworkAddon:
+        with _frameworkLock:
+            if not _frameworkAddon:
+                try:
+                    _frameworkAddon.append(xbmcaddon.Addon(FRAMEWORK_ID))
+                except Exception:  # pylint: disable=broad-except
+                    _frameworkAddon.append(None)
+    return _frameworkAddon[0]
+
+
+def localizeFramework(stringId):
+    """ Localized text of a string id of the framework, the English text if there is none """
+    frameworkAddon = _getFrameworkAddon()
+    text = frameworkAddon.getLocalizedString(int(stringId)) if frameworkAddon is not None else ''
+    if text:
+        return pyUtils.py2_decode(text)
+    return _FRAMEWORK_FALLBACK.get(int(stringId), u'{}'.format(int(stringId)))
+
 
 class AddonContext(object):
     """ Addon object, infos, profile folder and debug state of one addon """
@@ -67,7 +111,12 @@ class AddonContext(object):
         return info[key]
 
     def localize(self, stringId):
-        """ Localized text of a string id of the addon, the id as text if there is none """
+        """
+        Localized text of a string id of the addon, the id as text if there is none.
+        A FrameworkString is read from the framework.
+        """
+        if isinstance(stringId, FrameworkString):
+            return localizeFramework(stringId)
         text = self.getAddon().getLocalizedString(stringId)
         return pyUtils.py2_decode(text) if text else u'{}'.format(stringId)
 
@@ -121,11 +170,16 @@ class AddonContext(object):
         return path
 
     def clear(self):
-        """ Forget the Addon object (if it was not given) and everything read from it. Meant for tests. """
+        """
+        Forget the Addon object (if it was not given), everything read from it and the
+        Addon object of the framework. Meant for tests.
+        """
         with self._lock:
             if not self._injected:
                 self._addon = None
             self._reset()
+        with _frameworkLock:
+            del _frameworkAddon[:]
 
 
 _default = AddonContext()

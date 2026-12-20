@@ -1,0 +1,22 @@
+# Kodi Media Center language file
+# Addon Name: CodingPF Kodi Framework
+# Addon id: script.module.ckfw
+# Addon Provider: codingPF
+msgid ""
+msgstr ""
+"Project-Id-Version: Kodi Addons\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+# Framework texts: 30900..30999
+
+msgctxt "#30900"
+msgid "Progress"
+msgstr ""
+
+msgctxt "#30901"
+msgid "Airdate: {0:s}[CR][CR]"
+msgstr ""
