@@ -1,41 +1,49 @@
 # -*- coding: utf-8 -*-
 """
 Utilities module
+
+Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
 SPDX-License-Identifier: MIT
 """
 
-import os
-import sys
-import stat
-import re
-import string
-import json
-import datetime
-import time
 import base64
+import calendar
+import datetime
+import io
+import json
+import os
+import re
+import stat
+import sys
+import time
 from contextlib import closing
-from codecs import open
 try:
     # Python 3.x
     from urllib.parse import urlencode
     from urllib.request import urlopen
 except ImportError:
+    # Python 2.x
     from urllib import urlencode
     from urllib2 import urlopen
 
 #########################################################################
-# PYTHON 2 / 3 madness
+# PYTHON 2 / 3 compatibility
 #########################################################################
 PY2 = sys.version_info[0] == 2
+
+if PY2:
+    TEXT_TYPE = unicode  # noqa: F821
+else:
+    TEXT_TYPE = str
 
 
 def py2_encode(s, encoding='utf-8'):
     """
     Encode Python 2 ``unicode`` to ``str``
 
-    In Python 3 the string is not changed.   
+    In Python 3 the string is not changed.
     """
-    if PY2 and isinstance(s, unicode):
+    if PY2 and isinstance(s, unicode):  # noqa: F821
         s = s.encode(encoding)
     return s
 
@@ -51,133 +59,189 @@ def py2_decode(s, encoding='utf-8'):
     return s
 
 
-def array_to_utf(a):
-    """ Build a new array and encode all elements """
+def py2_array_to_utf(a):
+    """
+    Build a new list. In Python 2 all ``unicode`` elements are encoded to ``str``
+    (nested lists and dicts included). In Python 3 the elements are not changed.
+    """
     autf = []
     for v in a:
-        if PY2 and isinstance(v, unicode):
-            autf.append(py2_encode(v))
-        elif PY2 and isinstance(v, dict):
-            autf.append(dict_to_utf(v))
-        elif PY2 and isinstance(v, list):
-            autf.append(array_to_utf(v))
+        if isinstance(v, dict):
+            autf.append(py2_dict_to_utf(v))
+        elif isinstance(v, list):
+            autf.append(py2_array_to_utf(v))
         else:
-            autf.append(v)
+            autf.append(py2_encode(v))
     return autf
 
 
-def dict_to_utf(d):
-    """ Build a new dict and encode all elements """
+def py2_dict_to_utf(d):
+    """
+    Build a new dict. In Python 2 all ``unicode`` values are encoded to ``str``
+    (nested lists and dicts included). In Python 3 the values are not changed.
+    """
     dutf = {}
     for k, v in list(d.items()):
-        if PY2 and isinstance(v, unicode):
-            dutf[k] = py2_encode(v)
-        elif PY2 and isinstance(v, list):
-            dutf[k] = array_to_utf(v)
-        elif PY2 and isinstance(v, dict):
-            dutf[k] = dict_to_utf(v)
+        if isinstance(v, dict):
+            dutf[k] = py2_dict_to_utf(v)
+        elif isinstance(v, list):
+            dutf[k] = py2_array_to_utf(v)
         else:
-            dutf[k] = v
+            dutf[k] = py2_encode(v)
     return dutf
 
 
-#########################################
-# EPOCH FROM TZ
-#
+#########################################################################
+# TIME
+#########################################################################
+
+_TZ_SUFFIX = re.compile(r'(Z|[+-]\d{2}:?\d{2})$')
+
+
+def _tz_offset_seconds(pTz):
+    """ Offset of a timezone suffix ('Z', '+0100', '-01:30') in seconds """
+    if pTz == 'Z':
+        return 0
+    sign = -1 if pTz[0] == '-' else 1
+    digits = pTz[1:].replace(':', '')
+    return sign * (int(digits[:2]) * 3600 + int(digits[2:]) * 60)
+
+
 def epoch_from_timestamp(pTimestampString, pTsPatter='%Y-%m-%dT%H:%M:%S.%f%z'):
-    rs = 0
-    try:
-        new_time = datetime.datetime.strptime(pTimestampString, pTsPatter)
-        rs = int(new_time.timestamp())
-    except TypeError:
-        # TypeError bug in python
-        new_time = time.mktime(time.strptime(pTimestampString, pTsPatter))
-        rs = int(new_time)
-    return rs
+    """
+    Convert a timestamp string to epoch seconds (int).
+
+    A trailing ``%z`` in the pattern accepts 'Z', '+0100' and '+01:00' and
+    is evaluated here (Python 2 has no ``%z``). Without ``%z`` the
+    timestamp is read as local time.
+
+    Args:
+        pTimestampString(str): e.g. '2020-11-07T16:12:13.987+0100'
+
+        pTsPatter(str, optional): ``strptime`` pattern.
+            Default is '%Y-%m-%dT%H:%M:%S.%f%z'
+
+    Raises:
+        ValueError: if the string does not match the pattern
+    """
+    text = pTimestampString.strip()
+    if pTsPatter.endswith('%z'):
+        match = _TZ_SUFFIX.search(text)
+        if match is None:
+            raise ValueError('timezone missing in {}'.format(pTimestampString))
+        offset = _tz_offset_seconds(match.group(1))
+        naive = datetime.datetime.strptime(text[:match.start()], pTsPatter[:-2])
+        return calendar.timegm(naive.timetuple()) - offset
+    naive = datetime.datetime.strptime(text, pTsPatter)
+    return int(time.mktime(naive.timetuple()))
+
 
 def datetime_from_utc_to_local(utc_datetime):
-    now_timestamp = time.time()
-    offset = datetime.datetime.fromtimestamp(now_timestamp) - datetime.datetime.utcfromtimestamp(now_timestamp)
-    return utc_datetime + offset
-    
-########################################################################
+    """
+    Convert a UTC datetime to local time (naive datetime).
+
+    The offset is the one valid at that date (daylight saving time),
+    not the current one.
+    """
+    epoch = calendar.timegm(utc_datetime.utctimetuple())
+    return datetime.datetime.fromtimestamp(epoch).replace(microsecond=utc_datetime.microsecond)
+
+
+#########################################################################
+# JSON
+#########################################################################
 
 def extractJsonValue(rootElement, *args):
-    if rootElement is None:
-        return None
-    #
-    root = rootElement;
+    """
+    Walk down a json structure: ``extractJsonValue(data, 'a', 0, 'b')``
+    returns ``data['a'][0]['b']``.
+
+    Strings address dict keys, ints address list positions.
+    Returns None if a step does not exist or does not fit the type.
+    """
+    root = rootElement
     for searchPath in args:
         if isinstance(root, list):
-            if len(root) > searchPath:
+            if not isinstance(searchPath, int):
+                return None
+            try:
+                root = root[searchPath]
+            except IndexError:
+                return None
+        elif isinstance(root, dict):
+            if searchPath in root:
                 root = root[searchPath]
             else:
                 return None
         else:
-            if searchPath in root:
-                root = root.get(searchPath)
-            else:
-                return None
-    return root;
-    
+            return None
+    return root
+
+
 def loadJson(filename):
-    with closing(open(filename, encoding='utf-8')) as json_file:
-        data = json.load(json_file)
-    return data
+    """ Read a json file (utf-8) """
+    with io.open(filename, 'r', encoding='utf-8') as json_file:
+        return json.load(json_file)
 
 
 def saveJson(filename, data):
-    with closing(open(filename, 'w', encoding='utf-8')) as json_file:
-        json.dump(data, json_file)
-        json_file.flush()
-
-##########################################################################################
-
-def b64encode(pMessage):
-    if isinstance(pMessage, str):
-        message_bytes = py2_encode(pMessage)
-        message_bytes = message_bytes.encode('utf-8')
-    else:
-        message_bytes = pMessage
-    base64_bytes = base64.b64encode(message_bytes)
-    base64_message = base64_bytes.decode('utf-8')
-    return base64_message
-
-def b64decode(pMessage):
-    if isinstance(pMessage, str):
-        #base64_bytes = pMessage.encode('utf-8')
-        base64_bytes = py2_encode(pMessage)
-    else:
-        base64_bytes = pMessage
-    message_bytes = base64.b64decode(base64_bytes)
-    message = message_bytes.decode('utf-8')
-    return message
-
-###########################################################################################
-
-def makeDictUnique(pEntries, pAttribute = "name"):
-    unique_dict = {}
-    cnt = 0
-    for item in pEntries:
-        item.update({'sortByOriginalOrderIndex':cnt})
-        cnt += 1
-        name = item[pAttribute]
-        if name not in unique_dict:
-            unique_dict[name] = item
-    unique_array = list(unique_dict.values())
-    sorted_unique_array = sorted(unique_array, key=lambda x: x['sortByOriginalOrderIndex'])
-    return sorted_unique_array
+    """ Write data as json file (utf-8) """
+    text = json.dumps(data)
+    if PY2 and isinstance(text, str):
+        text = text.decode('utf-8')
+    with io.open(filename, 'w', encoding='utf-8') as json_file:
+        json_file.write(text)
 
 
 #########################################################################
+# BASE64
+#########################################################################
+
+def b64encode(pMessage):
+    """
+    Base64 encode a text (utf-8) or bytes. Returns text.
+    """
+    if isinstance(pMessage, TEXT_TYPE):
+        message_bytes = pMessage.encode('utf-8')
+    else:
+        message_bytes = pMessage
+    return base64.b64encode(message_bytes).decode('ascii')
 
 
+def b64decode(pMessage):
+    """
+    Decode a base64 text or bytes to text (utf-8).
+    """
+    if isinstance(pMessage, TEXT_TYPE):
+        pMessage = pMessage.encode('ascii')
+    return base64.b64decode(pMessage).decode('utf-8')
 
-#
+
+#########################################################################
+# COLLECTIONS
+#########################################################################
+
+def makeDictUnique(pEntries, pAttribute='name'):
+    """
+    Remove entries with the same value in ``pAttribute``. The first entry wins,
+    the order is kept. The entries are not changed.
+    """
+    seen = set()
+    unique = []
+    for item in pEntries:
+        name = item[pAttribute]
+        if name not in seen:
+            seen.add(name)
+            unique.append(item)
+    return unique
+
+
+#########################################################################
 # FILE functions
-
+#########################################################################
 
 def createPath(params):
+    """ Join path elements: ``createPath(('a', 'b'))`` """
     return os.path.join(*params)
 
 
@@ -211,7 +275,7 @@ def file_exists(name):
 
 def file_size(name):
     """
-    Get the size of a file
+    Get the size of a file (0 if it does not exist)
 
     Args:
         name(str): full pathname of the file
@@ -225,7 +289,7 @@ def file_size(name):
 
 def file_remove(name):
     """
-    Delete a file
+    Delete a file. Returns True if the file was deleted.
 
     Args:
         name(str): full pathname of the file
@@ -241,7 +305,8 @@ def file_remove(name):
 
 def file_rename(srcname, dstname):
     """
-    Rename a file
+    Rename a file, an existing destination is replaced.
+    Returns True on success.
 
     Args:
         srcname(str): name of the source file
@@ -265,28 +330,40 @@ def file_rename(srcname, dstname):
 def file_cleanupname(val):
     """
     Strips strange characters from a string in order
-    to create a valid filename
+    to create a valid filename: spaces become '_', everything
+    except letters, digits, '-', '_' and '.' is removed.
 
     Args:
         val(str): input string
     """
-    cStr = val.strip().replace(' ', '_')
+    cStr = py2_decode(val).strip().replace(' ', '_')
     cStr = re.sub(r'(?u)[^-\w.]', '', cStr)
     return cStr
 
-#########################################################################################
 
-def url_to_string(url, chunk_size=65536):
-    output = ''
+#########################################################################
+# URL functions
+#########################################################################
+
+def url_to_string(url, chunk_size=65536, encoding='utf-8'):
+    """
+    Download a url and return the content as text.
+
+    Args:
+        url(str): the url
+
+        chunk_size(int, optional): read size. Default is 65536
+
+        encoding(str, optional): encoding of the content. Default is utf-8
+    """
+    chunks = []
     with closing(urlopen(url, timeout=10)) as src:
         while True:
-            byteStringchunk = src.read(chunk_size)
-            if not byteStringchunk:
-                # operation has finished
+            chunk = src.read(chunk_size)
+            if not chunk:
                 break
-            output += byteStringchunk
-            # abort requested
-    return output
+            chunks.append(chunk)
+    return b''.join(chunks).decode(encoding)
 
 
 def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=None):
@@ -298,62 +375,64 @@ def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=Non
 
         filename(str): the destination filename
 
-        reporthook(function): a hook function that will be called once on
-            establishment of the network connection and once after each
-            block read thereafter. The hook will be passed three arguments;
-            a count of blocks transferred so far, a block size in bytes,
-            and the total size of the file.
+        reporthook(function, optional): called with the progress in
+            percent (int 0..100): once on establishment of the network
+            connection and once after each block read. Without
+            Content-Length the progress stays 0 until the end.
 
         chunk_size(int, optional): size of the chunks read by the function.
-            Default is 8192
+            Default is 65536
 
-        aborthook(function, optional): a hook function that will be called
-            once on establishment of the network connection and once after
-            each block read thereafter. If specified the operation will be
-            aborted if the hook function returns `True`
+        aborthook(function, optional): called before each block read.
+            If it returns `True` the operation is aborted with an Exception.
     """
-    with closing(urlopen(url, timeout=10)) as src, closing(open(filename, 'wb')) as dst:
+    with closing(urlopen(url, timeout=10)) as src, io.open(filename, 'wb') as dst:
         _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook)
 
 
 def build_url(query):
     """
-    Builds a valid plugin url based on the supplied query object
+    Builds a valid plugin url (``sys.argv[0]``) with the parameters
+    of the query object
 
     Args:
-        query(object): a query object
+        query(dict): the parameters
     """
-    utfEnsuredParams = dict_to_utf(query)
+    utfEnsuredParams = py2_dict_to_utf(query)
     return sys.argv[0] + '?' + urlencode(utfEnsuredParams)
+
 
 def build_external_url(pHost, pQuery):
     """
-    Builds a valid plugin url based on the supplied query object
+    Builds an url to an external host with the parameters
+    of the query object: ``<pHost>?<parameters>``
 
     Args:
-        query(object): a query object
+        pHost(str): url without parameters, e.g. 'https://api.de/graphql'
+
+        pQuery(dict): the parameters
     """
-    utfEnsuredParams = dict_to_utf(pQuery)
+    utfEnsuredParams = py2_dict_to_utf(pQuery)
     return pHost + '?' + urlencode(utfEnsuredParams)
+
 
 def _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook):
     aborthook = aborthook if aborthook is not None else lambda: False
     reporthook = reporthook if reporthook is not None else lambda p: True
-    total_size = int(
-        src.info().get('Content-Length').strip()
-    ) if src.info() and src.info().get('Content-Length') else 0
-    total_chunks = 0
-    if total_size < 1:
-        total_size = 1
-
+    info = src.info()
+    length = info.get('Content-Length') if info else None
+    total_size = int(length.strip()) if length else 0
+    done = 0
+    reporthook(0)
     while not aborthook():
-        reporthook(int(((total_chunks * chunk_size) * 100) / total_size))
         byteStringchunk = src.read(chunk_size)
         if not byteStringchunk:
             # operation has finished
+            reporthook(100)
             return
-        dst.write(bytearray(byteStringchunk))
-        total_chunks += 1
+        dst.write(byteStringchunk)
+        done += len(byteStringchunk)
+        if total_size > 0:
+            reporthook(min(100, int(done * 100 / total_size)))
     # abort requested
     raise Exception('Reception interrupted.')
-

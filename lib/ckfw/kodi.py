@@ -119,7 +119,7 @@ class Kodi(Singleton):
         if params == None:
             return self._addonUrl
         # BUG in urlencode which is solved in python 3
-        utfEnsuredParams = pyUtils.dict_to_utf(params)
+        utfEnsuredParams = pyUtils.py2_dict_to_utf(params)
         return self._addonUrl + '?' + urlencode(utfEnsuredParams)
 
     def playItem(self, pUrl, pSubTitle=None):
