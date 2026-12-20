@@ -8,30 +8,37 @@ SPDX-License-Identifier: MIT
 import xbmcgui
 import xbmc
 
-from . import utils
-from .addon import getAddon
+from .addon import localize
 from .logger import getLogger
-
-# smallest change in percent that is passed to Kodi (100 is always passed)
-_STEP = 10
 
 
 class KodiProgressDialog(object):
     """ Kodi Progress Dialog Class """
 
-    def __init__(self, pAddon=None):
+    # smallest change in percent that is passed to Kodi (100 is always passed)
+    STEP = 10
+
+    def __init__(self, pAddon=None, pHeading=30003):
         """
         Args:
             pAddon(Kodi, optional): the addon (for localized texts and the logger).
                 Without it, the shared xbmcaddon.Addon object is used.
+
+            pHeading(str|int, optional): default heading of create(),
+                a text or a numerical id of a localized text. Default 30003
         """
         self._addon = pAddon
         self.logger = pAddon.createLogger('KodiProgressDialog') if pAddon is not None else getLogger('KodiProgressDialog')
+        self.heading = pHeading
         self.pgdialog = None
         self.lastProgress = 0
 
     def __del__(self):
-        self.close()
+        # may run while the interpreter shuts down, then xbmcgui is gone
+        try:
+            self.close()
+        except Exception:  # pylint: disable=broad-except
+            pass
 
     def _text(self, value):
         """ Text for Kodi: localized for a numerical id, '' for None """
@@ -41,22 +48,22 @@ class KodiProgressDialog(object):
             return value
         if self._addon is not None:
             return self._addon.localizeString(value)
-        rt = getAddon().getLocalizedString(value)
-        return utils.py2_decode(rt) if rt else str(value)
+        return localize(value)
 
-    def create(self, heading=30003, message=None):
+    def create(self, heading=None, message=None):
         """
         Shows a progress dialog to the user. If it is already shown,
         it is reset to 0 % with the new texts.
 
         Args:
-            heading(str|int): Heading text of the progress dialog.
+            heading(str|int, optional): Heading text of the progress dialog.
                 Can be a string or a numerical id to a localized text.
+                Default: pHeading of the constructor
 
             message(str|int): Text of the progress dialog.
                 Can be a string or a numerical id to a localized text.
         """
-        heading = self._text(heading)
+        heading = self._text(self.heading if heading is None else heading)
         message = self._text(message)
         self.lastProgress = 0
         if self.pgdialog is None:
@@ -84,7 +91,7 @@ class KodiProgressDialog(object):
         if self.pgdialog is None:
             return
         percent = max(0, min(100, int(percent)))
-        if percent >= self.lastProgress + _STEP or (percent == 100 and self.lastProgress < 100):
+        if percent >= self.lastProgress + self.STEP or (percent == 100 and self.lastProgress < 100):
             self.pgdialog.update(percent, self._text(heading), self._text(message))
             self.lastProgress = percent
             self.logger.debug('update progress {}', percent)

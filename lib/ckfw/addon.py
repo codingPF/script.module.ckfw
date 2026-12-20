@@ -16,7 +16,7 @@ import xbmcvfs
 from . import utils as pyUtils
 
 _lock = threading.Lock()
-_state = {'addon': None}
+_state = {'addon': None, 'debug': None}
 
 
 def getAddon():
@@ -26,6 +26,25 @@ def getAddon():
             if _state['addon'] is None:
                 _state['addon'] = xbmcaddon.Addon()
     return _state['addon']
+
+
+def localize(stringId):
+    """ Localized text of a string id of the addon, the id as text if there is none """
+    text = getAddon().getLocalizedString(stringId)
+    return pyUtils.py2_decode(text) if text else u'{}'.format(stringId)
+
+
+def isDebugLogging():
+    """
+    True if Kodi writes debug messages to the log (setting 'debug.showloginfo').
+    Read once per process; clear() forgets it.
+    """
+    if _state['debug'] is None:
+        try:
+            _state['debug'] = bool(xbmc.getCondVisibility('System.GetBool(debug.showloginfo)'))
+        except Exception:  # pylint: disable=broad-except
+            _state['debug'] = True
+    return _state['debug']
 
 
 def translatePath(path):
@@ -45,6 +64,7 @@ def getProfilePath(create=True):
 
 
 def clear():
-    """ Forget the Addon object, the next getAddon() creates a new one. Meant for tests. """
+    """ Forget the Addon object and the debug state, the next getAddon() creates a new one. Meant for tests. """
     with _lock:
         _state['addon'] = None
+        _state['debug'] = None

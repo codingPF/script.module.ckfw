@@ -22,10 +22,9 @@ import json
 import sys
 try:
     # Python 3.x
-    from urllib.parse import parse_qsl, urlencode, urlparse
+    from urllib.parse import parse_qsl, urlparse
 except ImportError:
     # Python 2.x
-    from urllib import urlencode
     from urlparse import parse_qsl, urlparse
 
 from . import utils as pyUtils
@@ -40,7 +39,7 @@ class Params(dict):
 
     def __init__(self, baseUrl=None):
         super(Params, self).__init__()
-        if baseUrl:
+        if baseUrl is not None:
             self._base_url = baseUrl
         else:
             self._base_url = pyUtils.py2_decode(sys.argv[0]) if len(sys.argv) > 0 else ''
@@ -91,11 +90,7 @@ class Params(dict):
         only the base url is returned.
         """
         url = base_url if base_url is not None else self._base_url
-        params = data if data is not None else self
-        params = dict((k, v) for k, v in params.items() if v is not None)
-        if not params:
-            return url
-        return '%s?%s' % (url, urlencode(pyUtils.py2_dict_to_utf(params)))
+        return pyUtils.build_external_url(url, data if data is not None else self)
 
     def to_json(self):
         """ Content as json text """

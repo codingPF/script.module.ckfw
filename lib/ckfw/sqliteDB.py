@@ -11,19 +11,31 @@ import sqlite3
 from . import utils as pyUtils
 
 
-def _params(aParams):
-    """ Python 2: utf-8 bytes as text, sqlite3 refuses 8-bit bytestrings """
-    if not pyUtils.PY2 or aParams is None:
-        return aParams
-    if isinstance(aParams, dict):
-        return dict((k, pyUtils.py2_decode(v) if isinstance(v, str) else v) for k, v in aParams.items())
-    return [pyUtils.py2_decode(v) if isinstance(v, str) else v for v in aParams]
-
-
 class SqliteDB(object):
     """
     The local SQlite database class
     """
+
+    @staticmethod
+    def _params(aParams):
+        """ Python 2: utf-8 bytes as text, sqlite3 refuses 8-bit bytestrings """
+        if not pyUtils.PY2 or aParams is None:
+            return aParams
+        if isinstance(aParams, dict):
+            return dict((k, pyUtils.py2_decode(v) if isinstance(v, str) else v) for k, v in aParams.items())
+        return [pyUtils.py2_decode(v) if isinstance(v, str) else v for v in aParams]
+
+    def _run(self, aStmt, aParams, fetch):
+        """ Runs one statement with its own cursor; returns the rows (fetch) or the rowcount """
+        cursor = self.getConnection().cursor()
+        try:
+            if aParams is None:
+                cursor.execute(aStmt)
+            else:
+                cursor.execute(aStmt, self._params(aParams))
+            return cursor.fetchall() if fetch else cursor.rowcount
+        finally:
+            cursor.close()
 
     def __init__(self, pAddon, databaseFilename):
         """
@@ -82,19 +94,11 @@ class SqliteDB(object):
         """
         start = time.time()
         self.logger.debug('query: {} params {}', aStmt, aParams)
-        cursor = self.getConnection().cursor()
-        try:
-            if aParams is None:
-                cursor.execute(aStmt)
-            else:
-                cursor.execute(aStmt, _params(aParams))
-            rs = cursor.fetchall()
-        finally:
-            cursor.close()
+        rs = self._run(aStmt, aParams, True)
         self.logger.debug('execute: {} rows in {} sec', len(rs), round(time.time() - start, 4))
         return rs
 
-    def executeUpdate(self, aStmt, aParams=None):
+    def executeUpdate(self, aStmt, aParams=None, commit=True):
         """
         Executes a single update statement and commits
 
@@ -103,18 +107,44 @@ class SqliteDB(object):
 
             aParams(list|tuple|dict, optional): values for the placeholders
 
+            commit(bool, optional): commit at once. False: many updates in one
+                transaction, committed by commit() or exit()
+
+        Returns:
+            int: number of rows changed
+        """
+        rs = self._run(aStmt, aParams, False)
+        self.logger.debug('rowcount executeUpdate {}', rs)
+        if commit:
+            self.commit()
+        return rs
+
+    def executeMany(self, aStmt, aParamsList, commit=True):
+        """
+        Executes an update statement for each entry of aParamsList in one go
+
+        Args:
+            aStmt(str): sql with ? or :name placeholders
+
+            aParamsList(list): one list, tuple or dict of values per execution
+
+            commit(bool, optional): commit at once (default)
+
         Returns:
             int: number of rows changed
         """
         cursor = self.getConnection().cursor()
         try:
-            if aParams is None:
-                cursor.execute(aStmt)
-            else:
-                cursor.execute(aStmt, _params(aParams))
+            cursor.executemany(aStmt, [self._params(p) for p in aParamsList])
             rs = cursor.rowcount
         finally:
             cursor.close()
-        self.logger.debug('rowcount executeUpdate {}', rs)
-        self.getConnection().commit()
+        self.logger.debug('rowcount executeMany {}', rs)
+        if commit:
+            self.commit()
         return rs
+
+    def commit(self):
+        """ Commits the open transaction (nothing without connection) """
+        if self.conn is not None:
+            self.conn.commit()

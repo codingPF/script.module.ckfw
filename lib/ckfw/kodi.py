@@ -1,31 +1,32 @@
 # -*- coding: utf-8 -*-
 """
-Kodi Interface: base class of the plugin main classes (one instance per call).
+Kodi Interface: base class of the plugin main classes (one instance per class).
 
     class Main(Kodi):
         def __init__(self):
             super(Main, self).__init__()
             self.logger = self.createLogger('Main')
 
+Url, handle and parameters of the plugin call are read from sys.argv on each
+access (also right with reuselanguageinvoker, where the instance outlives the
+call), or from the argv given to the constructor.
+
 Runs on Kodi 18 (Python 2.7) to Kodi 22.
 SPDX-License-Identifier: MIT
 """
 import sys
-import time
 import xbmc
 import xbmcgui
 import xbmcplugin
 try:
     # Python 3.x
-    from urllib.parse import urlencode
     from urllib.parse import parse_qs
 except ImportError:
     # Python 2.x
-    from urllib import urlencode
     from urlparse import parse_qs
 
 from .singleton import Singleton
-from .logger import Logger
+from .logger import getLogger
 from .addon import getAddon
 from . import addon as addonPaths
 from . import utils as pyUtils
@@ -34,20 +35,62 @@ from . import kodiProgressDialog as PG
 
 class Kodi(Singleton):
 
-    def __init__(self):
+    # view ids per skin and view name (see resolveViewId)
+    VIEW_IDS = {
+        'skin.estuary': {'MAIN': 55, 'SHOWS': 55, 'LIST': 55, 'THUMBNAIL': 500},
+        'skin.estouchy': {'MAIN': 500, 'SHOWS': 500, 'LIST': 550, 'THUMBNAIL': 55},
+        'skin.confluence': {'MAIN': 51, 'SHOWS': 51, 'LIST': 504, 'THUMBNAIL': 500},
+    }
+
+    def __init__(self, argv=None, viewIds=None):
+        """
+        Args:
+            argv(list, optional): [plugin url, handle, '?query'] of the call.
+                Default: sys.argv, read on each access
+
+            viewIds(dict, optional): {skin: {view name: id}}, added to (or replacing)
+                the skins of VIEW_IDS
+        """
         self._addonClass = getAddon()
-        self._addonUrl = sys.argv[0]
-        self._addon_handle = int(sys.argv[1])
-        self._parameter = parse_qs(sys.argv[2][1:])
+        self._argv = argv
+        self._query = None
+        self._queryParams = {}
         self._kodiVersion = None
-        self.log = Logger(self._addonClass.getAddonInfo('id'), self._addonClass.getAddonInfo('version'), 'Kodi')
+        self._monitor = None
+        self._viewIds = dict(self.VIEW_IDS)
+        if viewIds:
+            self._viewIds.update(viewIds)
+        self.log = getLogger('Kodi')
         # subclasses usually replace self.logger with their own topic
         self.logger = self.log
         self._progressDialog = PG.KodiProgressDialog(self)
-        self._localizeString = self._addonClass.getLocalizedString
-        # we do store last access for later use
-        self._lastUsed = self.getSetting('LastUsed', '0')
-        self.setSetting('LastUsed', str(int(time.time())))
+
+    ## call arguments
+    def _args(self):
+        return self._argv if self._argv is not None else sys.argv
+
+    @property
+    def _addonUrl(self):
+        args = self._args()
+        return args[0] if len(args) > 0 else ''
+
+    @property
+    def _addon_handle(self):
+        """ handle of the plugin call, -1 without (script, service) """
+        args = self._args()
+        try:
+            return int(args[1])
+        except (IndexError, ValueError):
+            return -1
+
+    @property
+    def _parameter(self):
+        args = self._args()
+        query = args[2] if len(args) > 2 else ''
+        if query != self._query:
+            self._queryParams = parse_qs(query[1:] if query.startswith('?') else query)
+            self._query = query
+        return self._queryParams
 
     ## Wrap settings
     def setSetting(self, setting_id, value):
@@ -89,10 +132,13 @@ class Kodi(Singleton):
 
     def localizeString(self, pParam):
         """ Localized text of a string id, the id as text if there is none """
-        rt = self._localizeString(pParam)
-        if rt == '':
-            rt = str(pParam)
-        return pyUtils.py2_decode(rt)
+        return addonPaths.localize(pParam)
+
+    def _text(self, value):
+        """ Localized text for a numerical id, '' for None, else the value """
+        if value is None:
+            return ''
+        return self.localizeString(value) if isinstance(value, int) else value
 
     def getAddonHandle(self):
         return self._addon_handle
@@ -108,7 +154,9 @@ class Kodi(Singleton):
         xbmc.executebuiltin(builtin)
 
     def getAbortHook(self):
-        return xbmc.Monitor().abortRequested
+        if self._monitor is None:
+            self._monitor = xbmc.Monitor()
+        return self._monitor.abortRequested
 
     ## Other wrappers
     def getParameters(self, pName=None, default=None):
@@ -135,11 +183,7 @@ class Kodi(Singleton):
         Args:
             params(dict): the parameters
         """
-        if params is None:
-            return self._addonUrl
-        # BUG in urlencode which is solved in python 3
-        utfEnsuredParams = pyUtils.py2_dict_to_utf(params)
-        return self._addonUrl + '?' + urlencode(utfEnsuredParams)
+        return pyUtils.build_external_url(self._addonUrl, params)
 
     def playItem(self, pUrl, pSubTitle=None):
         """ Resolve the plugin call to a playable url (optional subtitles: list of urls) """
@@ -173,45 +217,7 @@ class Kodi(Singleton):
         in the current skin, -1 if unknown
         """
         skinName = self.getSkinName()
-        viewId = -1
-        # skin.estuary
-        skinEstuary = 'skin.estuary'
-        skinEstouchy = 'skin.estouchy'
-        skinConfluence = 'skin.confluence'
-        #
-        viewMain = 'MAIN'
-        viewShow = 'SHOWS'
-        viewList = 'LIST'
-        viewThump = 'THUMBNAIL'
-        #
-        if skinName == skinEstuary:
-            if pViewname == viewMain:
-                viewId = 55
-            elif pViewname == viewShow:
-                viewId = 55
-            elif pViewname == viewList:
-                viewId = 55
-            elif pViewname == viewThump:
-                viewId = 500
-        elif skinName == skinEstouchy:
-            if pViewname == viewMain:
-                viewId = 500
-            elif pViewname == viewShow:
-                viewId = 500
-            elif pViewname == viewList:
-                viewId = 550
-            elif pViewname == viewThump:
-                viewId = 55
-        elif skinName == skinConfluence:
-            if pViewname == viewMain:
-                viewId = 51
-            elif pViewname == viewShow:
-                viewId = 51
-            elif pViewname == viewList:
-                viewId = 504
-            elif pViewname == viewThump:
-                viewId = 500
-        #
+        viewId = self._viewIds.get(skinName, {}).get(pViewname, -1)
         self.log.debug('proposed view id {} for {} in mode {}', viewId, skinName, pViewname)
         return viewId
 
@@ -234,8 +240,8 @@ class Kodi(Singleton):
                 desplayed. Placeholders are used for every char. Default
                 is `False`
         """
-        heading = self.localizeString(heading) if isinstance(heading, int) else heading if heading is not None else ''
-        deftext = self.localizeString(deftext) if isinstance(deftext, int) else deftext if deftext is not None else ''
+        heading = self._text(heading)
+        deftext = self._text(deftext)
         keyboard = xbmc.Keyboard(deftext, heading, hidden)
         keyboard.doModal()
         if keyboard.isConfirmed():

@@ -30,16 +30,19 @@ class _Singleton(type):
 
 # Python 2 and 3 compatible way to use a metaclass
 class Singleton(_Singleton('SingletonMeta', (object,), {})):
-    pass
+
+    @staticmethod
+    def clear_instances(cls=None):
+        """
+        Forget the instance of a class (or of all classes without argument).
+        The next call creates a new instance. Meant for tests.
+        """
+        with _Singleton._lock:
+            if cls is None:
+                _Singleton._instances.clear()
+            else:
+                _Singleton._instances.pop(cls, None)
 
 
-def clear_instances(cls=None):
-    """
-    Forget the instance of a class (or of all classes without argument).
-    The next call creates a new instance. Meant for tests.
-    """
-    with _Singleton._lock:
-        if cls is None:
-            _Singleton._instances.clear()
-        else:
-            _Singleton._instances.pop(cls, None)
+# module level name kept for existing code
+clear_instances = Singleton.clear_instances

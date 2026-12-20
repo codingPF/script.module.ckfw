@@ -18,28 +18,28 @@ SPDX-License-Identifier: MIT
 import xbmc
 
 from . import utils as pyUtils
-from .addon import getAddon
-
-
-def getLogger(topic=None):
-    """ A logger for a topic (e.g. ``__name__``), addon id and version from getAddon() """
-    return Logger(None, None, topic)
-
-
-def _info_level():
-    # Kodi 18 shows LOGINFO only in the debug log, LOGNOTICE is the visible level.
-    # Kodi 19+ has no LOGNOTICE, LOGINFO is visible there.
-    return getattr(xbmc, 'LOGNOTICE', xbmc.LOGINFO)
-
-
-def _to_text(value):
-    """ Python 2: bytes to unicode (utf-8, never fails); other values unchanged """
-    if pyUtils.PY2 and isinstance(value, str):
-        return value.decode('utf-8', 'replace')
-    return value
+from .addon import getAddon, isDebugLogging
 
 
 class Logger(object):
+
+    @classmethod
+    def getLogger(cls, topic=None):
+        """ A logger for a topic (e.g. ``__name__``), addon id and version from getAddon() """
+        return cls(None, None, topic)
+
+    @staticmethod
+    def _info_level():
+        # Kodi 18 shows LOGINFO only in the debug log, LOGNOTICE is the visible level.
+        # Kodi 19+ has no LOGNOTICE, LOGINFO is visible there.
+        return getattr(xbmc, 'LOGNOTICE', xbmc.LOGINFO)
+
+    @staticmethod
+    def _to_text(value):
+        """ Python 2: bytes to unicode (utf-8, never fails); other values unchanged """
+        if pyUtils.PY2 and isinstance(value, str):
+            return value.decode('utf-8', 'replace')
+        return value
 
     def __init__(self, pPluginName=None, pVersion=None, pClass=None):
         """
@@ -54,8 +54,8 @@ class Logger(object):
             addon = getAddon()
             pPluginName = pPluginName if pPluginName is not None else addon.getAddonInfo('id')
             pVersion = pVersion if pVersion is not None else addon.getAddonInfo('version')
-        self.name = _to_text(pPluginName)
-        self.version = _to_text(pVersion)
+        self.name = self._to_text(pPluginName)
+        self.version = self._to_text(pVersion)
         self.prefix = None
         self.set_topic(pClass)
 
@@ -81,15 +81,16 @@ class Logger(object):
         if topic is None:
             self.prefix = u'[%s-%s]: ' % (self.name, self.version)
         else:
-            self.prefix = u'[%s-%s:%s]: ' % (self.name, self.version, _to_text(topic))
+            self.prefix = u'[%s-%s:%s]: ' % (self.name, self.version, self._to_text(topic))
 
     def debug(self, message, *args, **kwargs):
-        """ Outputs a debug message """
-        self._log(xbmc.LOGDEBUG, message, args, kwargs)
+        """ Outputs a debug message (not even formatted if Kodi's debug logging is off) """
+        if isDebugLogging():
+            self._log(xbmc.LOGDEBUG, message, args, kwargs)
 
     def info(self, message, *args, **kwargs):
         """ Outputs an info message (visible without debug logging) """
-        self._log(_info_level(), message, args, kwargs)
+        self._log(self._info_level(), message, args, kwargs)
 
     def warning(self, message, *args, **kwargs):
         """ Outputs a warning message """
@@ -103,13 +104,13 @@ class Logger(object):
         self._log(xbmc.LOGERROR, message, args, kwargs)
 
     def _format(self, message, args, kwargs):
-        message = _to_text(message)
+        message = self._to_text(message)
         if not isinstance(message, pyUtils.TEXT_TYPE):
             message = u'{}'.format(message)
         if args or kwargs:
             try:
-                message = message.format(*[_to_text(a) for a in args],
-                                         **dict((k, _to_text(v)) for k, v in kwargs.items()))
+                message = message.format(*[self._to_text(a) for a in args],
+                                         **dict((k, self._to_text(v)) for k, v in kwargs.items()))
             except Exception as err:
                 # a wrong placeholder must not break the addon
                 message = u'{} {!r} {!r} (format error: {})'.format(message, args, kwargs, err)
@@ -120,3 +121,7 @@ class Logger(object):
             xbmc.log(pyUtils.py2_encode(self._format(message, args, kwargs)), level)
         except Exception:
             pass
+
+
+# module level name kept for the addons and existing code
+getLogger = Logger.getLogger

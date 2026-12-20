@@ -19,7 +19,7 @@ another plugin call never sees half a file.
 Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
 SPDX-License-Identifier: MIT
 """
-import binascii
+import base64
 import hashlib
 import io
 import os
@@ -48,8 +48,7 @@ class _CacheStrategy(object):
             key = u'{}'.format(key)
         if isinstance(key, type(u'')):
             key = key.encode('utf-8')
-        key = key.strip() or b'empty'
-        return hashlib.md5(key).hexdigest()
+        return hashlib.md5(key or b'empty').hexdigest()
 
     @staticmethod
     def _isValid(cachedTime, cacheTime):
@@ -73,6 +72,10 @@ class MemoryCacheStrategy(_CacheStrategy):
     Entries as properties of the home window (10000): shared by all plugin calls,
     lost on Kodi restart. clearAll removes only the entries of this addon
     (list of keys in its own property), never other properties of the window.
+
+    The keys contain a generation number that clearAll increases: entries that
+    are missing in the list (two plugin calls writing it at the same time) are
+    unreachable after clearAll as well.
     """
     HOME_WINDOW = 10000
 
@@ -81,13 +84,28 @@ class MemoryCacheStrategy(_CacheStrategy):
         self._win = xbmcgui.Window(self.HOME_WINDOW)
         self.prefix = pyUtils.py2_decode(getAddon().getAddonInfo('id')) + u'.cache.'
         self._indexKey = self.prefix + u'keys'
+        self._genKey = self.prefix + u'gen'
+
+    def _generation(self):
+        try:
+            return int(self._win.getProperty(self._genKey) or 0)
+        except ValueError:
+            return 0
 
     def _fullKey(self, key):
-        return self.prefix + self._keyHash(key)
+        return u'{}{}.{}'.format(self.prefix, self._generation(), self._keyHash(key))
 
     def _index(self):
         value = pyUtils.py2_decode(self._win.getProperty(self._indexKey))
         return [k for k in value.split(u',') if k] if value else []
+
+    def _remove(self, fullKey):
+        """ Delete an entry and its key in the list """
+        self._win.clearProperty(fullKey)
+        index = self._index()
+        if fullKey in index:
+            index.remove(fullKey)
+            self._win.setProperty(self._indexKey, u','.join(index))
 
     def get(self, key, cacheTime=-1):
         fullKey = self._fullKey(key)
@@ -95,19 +113,19 @@ class MemoryCacheStrategy(_CacheStrategy):
             data = self._win.getProperty(fullKey)
             if not data:
                 return None
-            cachedTime, content = pickle.loads(binascii.unhexlify(data.strip()))
+            cachedTime, content = pickle.loads(base64.b64decode(data.strip()))
             if self._isValid(cachedTime, cacheTime):
                 return content
             self.logger.debug('expired: {}', key)
         except Exception as e:  # pylint: disable=broad-except
             self.logger.error('read cache error {}', e)
-        self._win.clearProperty(fullKey)
+        self._remove(fullKey)
         return None
 
     def set(self, key, content):
         fullKey = self._fullKey(key)
         try:
-            entry = binascii.hexlify(pickle.dumps((time.time(), content), self.PICKLE_PROTOCOL))
+            entry = base64.b64encode(pickle.dumps((time.time(), content), self.PICKLE_PROTOCOL))
             self._win.setProperty(fullKey, entry.decode('ascii'))
             index = self._index()
             if fullKey not in index:
@@ -117,12 +135,13 @@ class MemoryCacheStrategy(_CacheStrategy):
             self.logger.error('write cache error {}', e)
 
     def clear(self, key):
-        self._win.clearProperty(self._fullKey(key))
+        self._remove(self._fullKey(key))
 
     def clearAll(self):
         for fullKey in self._index():
             self._win.clearProperty(fullKey)
         self._win.clearProperty(self._indexKey)
+        self._win.setProperty(self._genKey, u'{}'.format(self._generation() + 1))
 
 
 class FileCacheStrategy(_CacheStrategy):
@@ -157,9 +176,22 @@ class FileCacheStrategy(_CacheStrategy):
         with io.open(filename, 'rb') as f:
             return pickle.loads(f.read())
 
+    def _age(self, filename):
+        """ Seconds since the file was written, None if it is missing """
+        try:
+            return time.time() - os.path.getmtime(filename)
+        except OSError:
+            return None
+
     def get(self, key, cacheTime=-1):
         filename = self._filename(key)
-        if not os.path.isfile(filename):
+        age = self._age(filename)
+        if age is None:
+            return None
+        if not self._isValid(time.time() - age, cacheTime):
+            # expired by the file time: no need to read it
+            self.logger.debug('expired: {}', key)
+            pyUtils.file_remove(filename)
             return None
         try:
             cachedTime, content = self._read(filename)
@@ -179,9 +211,12 @@ class FileCacheStrategy(_CacheStrategy):
         # own temp name per write: plugin calls run in the same Kodi process
         tmp = u'{}.{}{}'.format(filename, uuid.uuid4().hex, self.TMP_EXT)
         try:
-            data = pickle.dumps((time.time(), content), self.PICKLE_PROTOCOL)
+            now = time.time()
+            data = pickle.dumps((now, content), self.PICKLE_PROTOCOL)
             with io.open(tmp, 'wb') as f:
                 f.write(data)
+            # file time = entry time: expiry is checked without reading the file
+            os.utime(tmp, (now, now))
             if not pyUtils.file_rename(tmp, filename):
                 raise OSError('rename failed: {}'.format(filename))
         except Exception as e:  # pylint: disable=broad-except
@@ -200,26 +235,17 @@ class FileCacheStrategy(_CacheStrategy):
 
     def clearExpired(self, maxAge):
         """
-        Delete entries older than maxAge (seconds), unreadable entries and
-        temporary files older than maxAge. Returns the number of deleted files.
+        Delete entries and temporary files older than maxAge (seconds),
+        judged by the file time (the files are not read).
+        Returns the number of deleted files.
         """
         removed = 0
-        now = time.time()
         for name in self._files():
-            filename = os.path.join(self.cacheDir, name)
-            if name.endswith(self.FILE_EXT):
-                try:
-                    expired = (now - self._read(filename)[0]) >= maxAge
-                except Exception:  # pylint: disable=broad-except
-                    expired = True
-            elif name.endswith(self.TMP_EXT):
-                try:
-                    expired = (now - os.path.getmtime(filename)) >= maxAge
-                except OSError:
-                    expired = False
-            else:
+            if not name.endswith((self.FILE_EXT, self.TMP_EXT)):
                 continue
-            if expired and pyUtils.file_remove(filename):
+            filename = os.path.join(self.cacheDir, name)
+            age = self._age(filename)
+            if age is not None and age >= maxAge and pyUtils.file_remove(filename):
                 removed += 1
         return removed
 

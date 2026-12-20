@@ -290,6 +290,14 @@ def createPath(params):
     return os.path.join(*params)
 
 
+def _stat(name):
+    """ os.stat of a path, None if it does not exist """
+    try:
+        return os.stat(name)
+    except OSError:
+        return None
+
+
 def dir_exists(name):
     """
     Tests if a directory exists
@@ -297,11 +305,8 @@ def dir_exists(name):
     Args:
         name(str): full pathname of the directory
     """
-    try:
-        state = os.stat(name)
-        return stat.S_ISDIR(state.st_mode)
-    except OSError:
-        return False
+    state = _stat(name)
+    return state is not None and stat.S_ISDIR(state.st_mode)
 
 
 def file_exists(name):
@@ -311,11 +316,8 @@ def file_exists(name):
     Args:
         name(str): full pathname of the file
     """
-    try:
-        state = os.stat(name)
-        return stat.S_ISREG(state.st_mode)
-    except OSError:
-        return False
+    state = _stat(name)
+    return state is not None and stat.S_ISREG(state.st_mode)
 
 
 def file_size(name):
@@ -325,11 +327,8 @@ def file_size(name):
     Args:
         name(str): full pathname of the file
     """
-    try:
-        state = os.stat(name)
-        return state.st_size
-    except OSError:
-        return 0
+    state = _stat(name)
+    return state.st_size if state is not None else 0
 
 
 def file_remove(name):
@@ -391,7 +390,7 @@ def file_cleanupname(val):
 # URL functions
 #########################################################################
 
-def url_to_string(url, chunk_size=65536, encoding='utf-8'):
+def url_to_string(url, chunk_size=65536, encoding='utf-8', timeout=10):
     """
     Download a url and return the content as text.
 
@@ -401,20 +400,20 @@ def url_to_string(url, chunk_size=65536, encoding='utf-8'):
         chunk_size(int, optional): read size. Default is 65536
 
         encoding(str, optional): encoding of the content. Default is utf-8
+
+        timeout(int, optional): seconds per network access. Default is 10
     """
-    chunks = []
-    with closing(urlopen(url, timeout=10)) as src:
-        while True:
-            chunk = src.read(chunk_size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    return b''.join(chunks).decode(encoding)
+    dst = io.BytesIO()
+    with closing(urlopen(url, timeout=timeout)) as src:
+        _chunked_url_copier(src, dst, None, chunk_size, None)
+    return dst.getvalue().decode(encoding)
 
 
-def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=None):
+def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=None, timeout=10):
     """
-    Copy a network object denoted by a URL to a local file
+    Copy a network object denoted by a URL to a local file.
+    The data is written to ``<filename>.part`` first and renamed when complete,
+    so on an error or abort no half file remains under the name.
 
     Args:
         url(str): the source url of the object to retrieve
@@ -431,35 +430,47 @@ def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=Non
 
         aborthook(function, optional): called before each block read.
             If it returns `True` the operation is aborted with an Exception.
+
+        timeout(int, optional): seconds per network access. Default is 10
     """
-    with closing(urlopen(url, timeout=10)) as src, io.open(filename, 'wb') as dst:
-        _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook)
+    part = filename + '.part'
+    try:
+        with closing(urlopen(url, timeout=timeout)) as src, io.open(part, 'wb') as dst:
+            _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook)
+    except BaseException:
+        file_remove(part)
+        raise
+    if not file_rename(part, filename):
+        file_remove(part)
+        raise OSError('rename failed: {}'.format(filename))
 
 
 def build_url(query):
     """
     Builds a valid plugin url (``sys.argv[0]``) with the parameters
-    of the query object
+    of the query object (see ``build_external_url``)
 
     Args:
         query(dict): the parameters
     """
-    utfEnsuredParams = py2_dict_to_utf(query)
-    return sys.argv[0] + '?' + urlencode(utfEnsuredParams)
+    return build_external_url(sys.argv[0] if sys.argv else '', query)
 
 
 def build_external_url(pHost, pQuery):
     """
-    Builds an url to an external host with the parameters
-    of the query object: ``<pHost>?<parameters>``
+    Builds an url with the parameters of the query object:
+    ``<pHost>?<parameters>``. Values None are left out; without
+    parameters only pHost is returned.
 
     Args:
         pHost(str): url without parameters, e.g. 'https://api.de/graphql'
 
         pQuery(dict): the parameters
     """
-    utfEnsuredParams = py2_dict_to_utf(pQuery)
-    return pHost + '?' + urlencode(utfEnsuredParams)
+    params = dict((k, v) for k, v in (pQuery or {}).items() if v is not None)
+    if not params:
+        return pHost
+    return pHost + '?' + urlencode(py2_dict_to_utf(params))
 
 
 def _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook):

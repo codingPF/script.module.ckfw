@@ -13,40 +13,44 @@ import xbmcgui
 from . import utils as pyUtils
 
 
-def _seconds(value):
-    """ Duration in seconds as int (from int, float or text), None if missing or invalid """
-    try:
-        seconds = int(float(value))
-    except (TypeError, ValueError):
-        return None
-    return seconds if seconds > 0 else None
-
-
-def _aired(value):
-    """
-    Air date as local datetime (naive), None if missing or invalid.
-
-    Args:
-        value(str|int|float): epoch seconds (UTC), or text 'YYYY-MM-DD',
-            'YYYY-MM-DD HH:MM:SS' or 'YYYY-MM-DDTHH:MM:SS...' (local time,
-            anything after the seconds is ignored)
-    """
-    if not value:
-        return None
-    try:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return datetime.datetime.fromtimestamp(int(value))
-        text = pyUtils.py2_decode(value).strip()
-        if len(text) == 10:
-            return datetime.datetime.strptime(text, '%Y-%m-%d')
-        return datetime.datetime.strptime(text[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S')
-    except (TypeError, ValueError, OverflowError, OSError, AttributeError):
-        return None
-
-
 class KodiUI(object):
 
-    def __init__(self, pAddon, pContentType='video', pSortMethods=None, pCacheToDisc=False):
+    # art types that get the icon of an item
+    ART_TYPES = ('thumb', 'icon', 'banner', 'fanart', 'clearart', 'clearlogo')
+
+    @staticmethod
+    def _seconds(value):
+        """ Duration in seconds as int (from int, float or text), None if missing or invalid """
+        try:
+            seconds = int(float(value))
+        except (TypeError, ValueError):
+            return None
+        return seconds if seconds > 0 else None
+
+    @staticmethod
+    def _aired(value):
+        """
+        Air date as local datetime (naive), None if missing or invalid.
+
+        Args:
+            value(str|int|float): epoch seconds (UTC), or text 'YYYY-MM-DD',
+                'YYYY-MM-DD HH:MM:SS' or 'YYYY-MM-DDTHH:MM:SS...' (local time,
+                anything after the seconds is ignored)
+        """
+        if not value:
+            return None
+        try:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return datetime.datetime.fromtimestamp(int(value))
+            text = pyUtils.py2_decode(value).strip()
+            if len(text) == 10:
+                return datetime.datetime.strptime(text, '%Y-%m-%d')
+            return datetime.datetime.strptime(text[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S')
+        except (TypeError, ValueError, OverflowError, OSError, AttributeError):
+            return None
+
+    def __init__(self, pAddon, pContentType='video', pSortMethods=None, pCacheToDisc=False,
+                 pAiredFormat=30101, pModeParam='mode', pUrlParam='urlB64', pArtTypes=None):
         """
         Args:
             pAddon(Kodi): the addon
@@ -57,6 +61,16 @@ class KodiUI(object):
                 Default: unsorted, title, date, date added, duration
 
             pCacheToDisc(bool, optional): let Kodi cache the listing
+
+            pAiredFormat(str|int|None, optional): text put before the plot of items with
+                an air date, '{}' is the date. A text or a numerical id of a localized
+                text; None or '': nothing. Default 30101
+
+            pModeParam(str, optional): url parameter for the mode in addDirectories/addItems
+
+            pUrlParam(str, optional): url parameter for the base64 url in addDirectories/addItems
+
+            pArtTypes(list, optional): art types that get the icon. Default ART_TYPES
         """
         self.addon = pAddon
         self.logger = pAddon.createLogger('KodiUI')
@@ -73,32 +87,37 @@ class KodiUI(object):
         #
         self.contentType = pContentType
         self.cacheToDisc = pCacheToDisc
+        if isinstance(pAiredFormat, int):
+            pAiredFormat = pAddon.localizeString(pAiredFormat)
+        self.airedFormat = pAiredFormat or ''
+        self.modeParam = pModeParam
+        self.urlParam = pUrlParam
+        self.artTypes = tuple(pArtTypes) if pArtTypes is not None else self.ART_TYPES
         self.listItems = []
         self.startTime = time.time()
 
     ######################################
+
+    def _entryUrl(self, e, pmode):
+        """ Plugin url of an entry: mode and the entry url as base64 """
+        return self.addon.generateUrl({
+            self.modeParam: (pmode or e.mode),
+            self.urlParam: pyUtils.b64encode(e.url)
+        })
 
     def addDirectories(self, pDataArray, pmode=None):
         """ A folder for each entry (attributes mode, id, title, url, image) """
         self.logger.debug('addDirectory')
         for e in pDataArray:
             self.logger.debug('addDirectory {} : {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.url, e.image)
-            tgtUrl = self.addon.generateUrl({
-                'mode': (pmode or e.mode),
-                'urlB64': pyUtils.b64encode(e.url)
-            })
-            self.addDirectoryItem(pTitle=e.title, pUrl=tgtUrl, pIcon=e.image)
+            self.addDirectoryItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pIcon=e.image)
 
     def addItems(self, pDataArray, pmode=None):
         """ A playable item for each entry (attributes mode, id, title, channel, aired, duration, image, url) """
         self.logger.debug('addItems')
         for e in pDataArray:
             self.logger.debug('addItems {} : {} - {} - {} - {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.channel, e.aired, e.duration, e.image, e.url)
-            tgtUrl = self.addon.generateUrl({
-                'mode': (pmode or e.mode),
-                'urlB64': pyUtils.b64encode(e.url)
-            })
-            self.addListItem(pTitle=e.title, pUrl=tgtUrl, pPlot=e.title, pDuration=e.duration, pAired=e.aired, pIcon=e.image)
+            self.addListItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pPlot=e.title, pDuration=e.duration, pAired=e.aired, pIcon=e.image)
 
     ######################################
 
@@ -140,16 +159,18 @@ class KodiUI(object):
 
             pFolder(bool, optional): the item is a folder
         """
+        pTitle = pTitle if pTitle is not None else ''
         listItem = xbmcgui.ListItem(label=pTitle, path=pUrl, offscreen=True)
         #
         if pPlayable == 'True':
             sortTitle = pSortTitle if pSortTitle else pTitle.lower()
             plot = pPlot if pPlot else ''
-            duration = _seconds(pDuration)
-            aired = _aired(pAired)
+            duration = self._seconds(pDuration)
+            aired = self._aired(pAired)
             if aired is not None:
                 airedstring = pyUtils.py2_decode(aired.strftime('%Y-%m-%d %H:%M:%S'))
-                plot = self.addon.localizeString(30101).format(airedstring) + plot
+                if self.airedFormat:
+                    plot = self.airedFormat.format(airedstring) + plot
             #
             if self.addon.getKodiVersion() < 20:
                 info_labels = {
@@ -186,15 +207,10 @@ class KodiUI(object):
         #
         listItem.setProperty('IsPlayable', pPlayable)
         #
-        if pIcon:
-            listItem.setArt({
-                'thumb': pIcon,  # video 16:9 960w x 540h / Music 1:1 500w x 500h
-                'icon': pIcon,  # 16:9 640w x 360h
-                'banner': pIcon,  # 200:37 1000w x 185h
-                'fanart': pIcon,  # 16:9 1920w x 1080h
-                'clearart': pIcon,  # 16:9  1000w x 562h
-                'clearlogo': pIcon  # 80:31 800w x 310h
-            })
+        # thumb 16:9 960x540 (music 1:1 500x500), icon 16:9 640x360, banner 200:37 1000x185,
+        # fanart 16:9 1920x1080, clearart 16:9 1000x562, clearlogo 80:31 800x310
+        if pIcon and self.artTypes:
+            listItem.setArt(dict((art, pIcon) for art in self.artTypes))
         # [('title1','action1'),('title2','action2'),...]
         if pContextMenu:
             listItem.addContextMenuItems(pContextMenu)
