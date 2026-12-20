@@ -385,7 +385,8 @@ def file_cleanupname(val):
 
 def url_to_string(url, chunk_size=65536, encoding='utf-8', timeout=10):
     """
-    Download a url and return the content as text.
+    Download a url and return the content as text. The download itself is
+    ``WebResource`` (headers, gzip/deflate, chunks), the only implementation.
 
     Args:
         url(str): the url
@@ -396,10 +397,12 @@ def url_to_string(url, chunk_size=65536, encoding='utf-8', timeout=10):
 
         timeout(int, optional): seconds per network access. Default is 10
     """
-    dst = io.BytesIO()
-    with closing(urlopen(url, timeout=timeout)) as src:
-        _chunked_url_copier(src, dst, None, chunk_size, None)
-    return dst.getvalue().decode(encoding)
+    # imported here: the modules import utils
+    from .logger import getLogger
+    from .webResource import WebResource
+    resource = WebResource(None, url, pAbortHook=lambda: False, pProgressListener=lambda done, total: None,
+                           pChunkSize=chunk_size, pTimeout=timeout, pLogger=getLogger('url_to_string'))
+    return resource.retrieveAsString().decode(encoding)
 
 
 def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=None, timeout=10):
@@ -441,7 +444,8 @@ def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=Non
 def build_url(query):
     """
     Builds a valid plugin url (``sys.argv[0]``) with the parameters
-    of the query object (see ``build_external_url``)
+    of the query object. All url builders (``Kodi.generateUrl``, ``Params.dump``)
+    end in ``build_external_url``, the only place that encodes.
 
     Args:
         query(dict): the parameters
