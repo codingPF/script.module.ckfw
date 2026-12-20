@@ -33,15 +33,11 @@ from . import utils as pyUtils
 from .addon import getAddon, getProfilePath
 from .logger import getLogger
 
-# Protocol 2 can be read by Python 2 and 3
-PICKLE_PROTOCOL = 2
-HOME_WINDOW = 10000
-FILE_EXT = '.cache'
-TMP_EXT = '.tmp'
-
 
 class _CacheStrategy(object):
     """ Base of the storages. cacheTime in seconds, < 0 or None: no expiry """
+    # Protocol 2 can be read by Python 2 and 3
+    PICKLE_PROTOCOL = 2
 
     @staticmethod
     def _keyHash(key):
@@ -78,10 +74,11 @@ class MemoryCacheStrategy(_CacheStrategy):
     lost on Kodi restart. clearAll removes only the entries of this addon
     (list of keys in its own property), never other properties of the window.
     """
+    HOME_WINDOW = 10000
 
     def __init__(self):
         self.logger = getLogger(__name__)
-        self._win = xbmcgui.Window(HOME_WINDOW)
+        self._win = xbmcgui.Window(self.HOME_WINDOW)
         self.prefix = pyUtils.py2_decode(getAddon().getAddonInfo('id')) + u'.cache.'
         self._indexKey = self.prefix + u'keys'
 
@@ -110,7 +107,7 @@ class MemoryCacheStrategy(_CacheStrategy):
     def set(self, key, content):
         fullKey = self._fullKey(key)
         try:
-            entry = binascii.hexlify(pickle.dumps((time.time(), content), PICKLE_PROTOCOL))
+            entry = binascii.hexlify(pickle.dumps((time.time(), content), self.PICKLE_PROTOCOL))
             self._win.setProperty(fullKey, entry.decode('ascii'))
             index = self._index()
             if fullKey not in index:
@@ -138,6 +135,8 @@ class FileCacheStrategy(_CacheStrategy):
         deleteOnError(bool): delete unreadable files (cache: yes; permanent store: no,
             otherwise one bad read would lose the data)
     """
+    FILE_EXT = '.cache'
+    TMP_EXT = '.tmp'
 
     def __init__(self, subdir='cache', deleteOnError=True):
         self.logger = getLogger(__name__)
@@ -151,7 +150,7 @@ class FileCacheStrategy(_CacheStrategy):
                     raise
 
     def _filename(self, key):
-        return os.path.join(self.cacheDir, self._keyHash(key) + FILE_EXT)
+        return os.path.join(self.cacheDir, self._keyHash(key) + self.FILE_EXT)
 
     @staticmethod
     def _read(filename):
@@ -178,9 +177,9 @@ class FileCacheStrategy(_CacheStrategy):
     def set(self, key, content):
         filename = self._filename(key)
         # own temp name per write: plugin calls run in the same Kodi process
-        tmp = u'{}.{}{}'.format(filename, uuid.uuid4().hex, TMP_EXT)
+        tmp = u'{}.{}{}'.format(filename, uuid.uuid4().hex, self.TMP_EXT)
         try:
-            data = pickle.dumps((time.time(), content), PICKLE_PROTOCOL)
+            data = pickle.dumps((time.time(), content), self.PICKLE_PROTOCOL)
             with io.open(tmp, 'wb') as f:
                 f.write(data)
             if not pyUtils.file_rename(tmp, filename):
@@ -208,12 +207,12 @@ class FileCacheStrategy(_CacheStrategy):
         now = time.time()
         for name in self._files():
             filename = os.path.join(self.cacheDir, name)
-            if name.endswith(FILE_EXT):
+            if name.endswith(self.FILE_EXT):
                 try:
                     expired = (now - self._read(filename)[0]) >= maxAge
                 except Exception:  # pylint: disable=broad-except
                     expired = True
-            elif name.endswith(TMP_EXT):
+            elif name.endswith(self.TMP_EXT):
                 try:
                     expired = (now - os.path.getmtime(filename)) >= maxAge
                 except OSError:
