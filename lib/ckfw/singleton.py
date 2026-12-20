@@ -1,18 +1,45 @@
-#!/usr/bin/env python
 # -*- coding: utf-8 -*-
+"""
+Singleton base class: one instance per class, __init__ runs only once.
 
-# A singleton instancing metaclass compatible with both Python 2 & 3.
-# The __init__ of each class is only called once.
+    class Kodi(Singleton):
+        ...
+    Kodi() is Kodi()    # True
+
+Every subclass has its own instance. Creation is thread safe.
+Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
+SPDX-License-Identifier: MIT
+"""
+import threading
+
 
 class _Singleton(type):
     """ A metaclass that creates a Singleton base class when called. """
     _instances = {}
+    # RLock: the __init__ of a singleton may create another singleton
+    # (a plain Lock would deadlock there)
+    _lock = threading.RLock()
 
     def __call__(cls, *args, **kwargs):
         if cls not in cls._instances:
-            cls._instances[cls] = super(_Singleton, cls).__call__(*args, **kwargs)
+            with cls._lock:
+                if cls not in cls._instances:
+                    cls._instances[cls] = super(_Singleton, cls).__call__(*args, **kwargs)
         return cls._instances[cls]
 
 
+# Python 2 and 3 compatible way to use a metaclass
 class Singleton(_Singleton('SingletonMeta', (object,), {})):
     pass
+
+
+def clear_instances(cls=None):
+    """
+    Forget the instance of a class (or of all classes without argument).
+    The next call creates a new instance. Meant for tests.
+    """
+    with _Singleton._lock:
+        if cls is None:
+            _Singleton._instances.clear()
+        else:
+            _Singleton._instances.pop(cls, None)
