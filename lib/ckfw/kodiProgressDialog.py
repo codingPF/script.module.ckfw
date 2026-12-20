@@ -8,17 +8,14 @@ SPDX-License-Identifier: MIT
 import xbmcgui
 import xbmc
 
-from .addon import localize
+from . import addon as addonPaths
 from .logger import getLogger
 
 
 class KodiProgressDialog(object):
     """ Kodi Progress Dialog Class """
 
-    # smallest change in percent that is passed to Kodi (100 is always passed)
-    STEP = 10
-
-    def __init__(self, pAddon=None, pHeading=30003):
+    def __init__(self, pAddon=None, pHeading=30003, pStep=10):
         """
         Args:
             pAddon(Kodi, optional): the addon (for localized texts and the logger).
@@ -26,10 +23,14 @@ class KodiProgressDialog(object):
 
             pHeading(str|int, optional): default heading of create(),
                 a text or a numerical id of a localized text. Default 30003
+
+            pStep(int, optional): smallest change in percent that is passed to Kodi.
+                100 is always passed. Default 10
         """
         self._addon = pAddon
         self.logger = pAddon.createLogger('KodiProgressDialog') if pAddon is not None else getLogger('KodiProgressDialog')
         self.heading = pHeading
+        self.step = pStep
         self.pgdialog = None
         self.lastProgress = 0
 
@@ -39,16 +40,6 @@ class KodiProgressDialog(object):
             self.close()
         except Exception:  # pylint: disable=broad-except
             pass
-
-    def _text(self, value):
-        """ Text for Kodi: localized for a numerical id, '' for None """
-        if value is None:
-            return ''
-        if not isinstance(value, int):
-            return value
-        if self._addon is not None:
-            return self._addon.localizeString(value)
-        return localize(value)
 
     def create(self, heading=None, message=None):
         """
@@ -63,8 +54,8 @@ class KodiProgressDialog(object):
             message(str|int): Text of the progress dialog.
                 Can be a string or a numerical id to a localized text.
         """
-        heading = self._text(self.heading if heading is None else heading)
-        message = self._text(message)
+        heading = addonPaths.localizeValue(self.heading if heading is None else heading)
+        message = addonPaths.localizeValue(message)
         self.lastProgress = 0
         if self.pgdialog is None:
             self.pgdialog = xbmcgui.DialogProgressBG()
@@ -74,7 +65,7 @@ class KodiProgressDialog(object):
 
     def update(self, percent, heading=None, message=None):
         """
-        Updates a progress dialog. Changes below 10 % are skipped, 100 % is always shown.
+        Updates a progress dialog. Changes below the step (default 10 %) are skipped, 100 % is always shown.
         Can be used as reporthook of utils.url_retrieve.
 
         Args:
@@ -91,8 +82,8 @@ class KodiProgressDialog(object):
         if self.pgdialog is None:
             return
         percent = max(0, min(100, int(percent)))
-        if percent >= self.lastProgress + self.STEP or (percent == 100 and self.lastProgress < 100):
-            self.pgdialog.update(percent, self._text(heading), self._text(message))
+        if percent >= self.lastProgress + self.step or (percent == 100 and self.lastProgress < 100):
+            self.pgdialog.update(percent, addonPaths.localizeValue(heading), addonPaths.localizeValue(message))
             self.lastProgress = percent
             self.logger.debug('update progress {}', percent)
 
@@ -112,8 +103,12 @@ class KodiProgressDialog(object):
             self.pgdialog = None
         self.lastProgress = 0
 
-    def startBussyDialog(self):
+    def startBusyDialog(self):
         xbmc.executebuiltin("ActivateWindow(busydialog)")
 
-    def stopBussyDialog(self):
+    def stopBusyDialog(self):
         xbmc.executebuiltin("Dialog.Close(busydialog)")
+
+    # old names with a typo, kept for existing code
+    startBussyDialog = startBusyDialog
+    stopBussyDialog = stopBusyDialog

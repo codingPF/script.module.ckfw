@@ -35,6 +35,10 @@ class Params(dict):
     Dict with attribute access: ``p.title`` is ``p['title']``, a missing
     key returns None. Names starting with '_' are normal attributes and
     never stored in the dict.
+
+    Limit: names of dict methods (``get``, ``items``, ``keys``, ``update``,
+    ``pop``, ``copy``, ``clear``, ``load``, ``dump``, ...) are the methods, not
+    the values. Such parameters are read with ``p['name']``.
     """
 
     def __init__(self, baseUrl=None):

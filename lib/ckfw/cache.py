@@ -41,14 +41,21 @@ class _CacheStrategy(object):
 
     @staticmethod
     def _keyHash(key):
-        """ md5 of the key as hex text; '' and None count as 'empty' """
+        """ md5 of the key as hex text; '' and None are the same key """
         if key is None:
             key = ''
-        if not isinstance(key, (bytes, type(u''))):
+        if not isinstance(key, (bytes, pyUtils.TEXT_TYPE)):
             key = u'{}'.format(key)
-        if isinstance(key, type(u'')):
+        if isinstance(key, pyUtils.TEXT_TYPE):
             key = key.encode('utf-8')
-        return hashlib.md5(key or b'empty').hexdigest()
+        return hashlib.md5(key).hexdigest()
+
+    @staticmethod
+    def _keyText(key):
+        """ The key as short text for a log line (never raises, Python 2 bytes included) """
+        if isinstance(key, bytes):
+            return key.decode('utf-8', 'replace')[:80]
+        return u'{}'.format(key)[:80]
 
     @staticmethod
     def _isValid(cachedTime, cacheTime):
@@ -79,10 +86,17 @@ class MemoryCacheStrategy(_CacheStrategy):
     """
     HOME_WINDOW = 10000
 
-    def __init__(self):
+    def __init__(self, prefix=None, windowId=None):
+        """
+        Args:
+            prefix(str, optional): start of all property names. Default: '<addon id>.cache.'
+
+            windowId(int, optional): window that holds the properties. Default: home window
+        """
         self.logger = getLogger(__name__)
-        self._win = xbmcgui.Window(self.HOME_WINDOW)
-        self.prefix = pyUtils.py2_decode(getAddon().getAddonInfo('id')) + u'.cache.'
+        self._win = xbmcgui.Window(windowId if windowId is not None else self.HOME_WINDOW)
+        self.prefix = pyUtils.py2_decode(prefix) if prefix is not None \
+            else pyUtils.py2_decode(getAddon().getAddonInfo('id')) + u'.cache.'
         self._indexKey = self.prefix + u'keys'
         self._genKey = self.prefix + u'gen'
 
@@ -101,6 +115,8 @@ class MemoryCacheStrategy(_CacheStrategy):
 
     def _remove(self, fullKey):
         """ Delete an entry and its key in the list """
+        if not self._win.getProperty(fullKey):
+            return  # no entry, so no key in the list either
         self._win.clearProperty(fullKey)
         index = self._index()
         if fullKey in index:
@@ -126,11 +142,14 @@ class MemoryCacheStrategy(_CacheStrategy):
         fullKey = self._fullKey(key)
         try:
             entry = base64.b64encode(pickle.dumps((time.time(), content), self.PICKLE_PROTOCOL))
+            isNew = not self._win.getProperty(fullKey)
             self._win.setProperty(fullKey, entry.decode('ascii'))
-            index = self._index()
-            if fullKey not in index:
-                index.append(fullKey)
-                self._win.setProperty(self._indexKey, u','.join(index))
+            if isNew:
+                # the list is read and written only for a new entry, not for an overwrite
+                index = self._index()
+                if fullKey not in index:
+                    index.append(fullKey)
+                    self._win.setProperty(self._indexKey, u','.join(index))
         except Exception as e:  # pylint: disable=broad-except
             self.logger.error('write cache error {}', e)
 
@@ -149,18 +168,20 @@ class FileCacheStrategy(_CacheStrategy):
     One file per entry in <profile>/<subdir>, name = md5 of the key.
 
     Args:
-        subdir(str): folder in the addon profile
+        subdir(str): folder in baseDir
 
         deleteOnError(bool): delete unreadable files (cache: yes; permanent store: no,
             otherwise one bad read would lose the data)
+
+        baseDir(str, optional): folder that holds subdir. Default: the addon profile
     """
     FILE_EXT = '.cache'
     TMP_EXT = '.tmp'
 
-    def __init__(self, subdir='cache', deleteOnError=True):
+    def __init__(self, subdir='cache', deleteOnError=True, baseDir=None):
         self.logger = getLogger(__name__)
         self.deleteOnError = deleteOnError
-        self.cacheDir = os.path.join(getProfilePath(create=False), subdir)
+        self.cacheDir = os.path.join(baseDir if baseDir is not None else getProfilePath(create=False), subdir)
         if not os.path.isdir(self.cacheDir):
             try:
                 os.makedirs(self.cacheDir)
@@ -220,15 +241,16 @@ class FileCacheStrategy(_CacheStrategy):
             if not pyUtils.file_rename(tmp, filename):
                 raise OSError('rename failed: {}'.format(filename))
         except Exception as e:  # pylint: disable=broad-except
-            self.logger.error('write cache error {} for {}', e, pyUtils.py2_decode(u'{}'.format(key))[:80])
+            self.logger.error('write cache error {} for {}', e, self._keyText(key))
             pyUtils.file_remove(tmp)
 
     def clear(self, key):
         pyUtils.file_remove(self._filename(key))
 
     def _files(self):
+        """ Names in the cache folder (folders too: file_remove skips them) """
         try:
-            return [n for n in os.listdir(self.cacheDir) if os.path.isfile(os.path.join(self.cacheDir, n))]
+            return os.listdir(self.cacheDir)
         except OSError as e:
             self.logger.error('list cache error {}', e)
             return []
@@ -262,8 +284,14 @@ class Store(object):
     """
     SUBDIR = 'data'
 
-    def __init__(self, subdir=None):
-        self._strategy = FileCacheStrategy(subdir or self.SUBDIR, deleteOnError=False)
+    def __init__(self, subdir=None, baseDir=None):
+        """
+        Args:
+            subdir(str, optional): folder in baseDir. Default 'data'
+
+            baseDir(str, optional): folder that holds subdir. Default: the addon profile
+        """
+        self._strategy = FileCacheStrategy(subdir or self.SUBDIR, deleteOnError=False, baseDir=baseDir)
 
     def get(self, key, default=None):
         content = self._strategy.get(key, -1)
@@ -285,15 +313,45 @@ class Cache(object):
 
         cacheTime(int): default lifetime of an entry in seconds (< 0: no expiry)
 
-        subdir(str): folder in the addon profile for the file cache
-    """
+        subdir(str): folder in baseDir for the file cache
 
-    def __init__(self, useMemory=False, cacheTime=6 * 3600, subdir='cache'):
+        baseDir(str): folder that holds subdir. Default: the addon profile
+
+        autoCleanup(bool): file cache: delete expired entries when the cache is created,
+            at most once per CLEANUP_INTERVAL (needs cacheTime >= 0)
+
+        memoryPrefix(str): memory cache: start of the property names. Default: '<addon id>.cache.'
+
+        memoryWindowId(int): memory cache: window that holds the properties. Default: home window
+    """
+    CLEANUP_INTERVAL = 24 * 3600
+    CLEANUP_MARKER = '.cleanup'  # <folder>.cleanup
+
+    def __init__(self, useMemory=False, cacheTime=6 * 3600, subdir='cache', baseDir=None,
+                 autoCleanup=True, memoryPrefix=None, memoryWindowId=None):
         self.cacheTime = int(cacheTime)
         if useMemory:
-            self._strategy = MemoryCacheStrategy()
+            self._strategy = MemoryCacheStrategy(memoryPrefix, memoryWindowId)
         else:
-            self._strategy = FileCacheStrategy(subdir)
+            self._strategy = FileCacheStrategy(subdir, baseDir=baseDir)
+            if autoCleanup and self.cacheTime >= 0:
+                self._cleanupIfDue()
+
+    def _cleanupIfDue(self):
+        """ Delete the expired files once per CLEANUP_INTERVAL (the time of a marker file) """
+        marker = self._strategy.cacheDir.rstrip('/\\') + self.CLEANUP_MARKER  # next to the folder, not in it
+        try:
+            if time.time() - os.path.getmtime(marker) < self.CLEANUP_INTERVAL:
+                return
+        except OSError:
+            pass
+        self._strategy.clearExpired(self.cacheTime)
+        try:
+            with io.open(marker, 'wb'):
+                pass
+            os.utime(marker, None)
+        except (IOError, OSError):
+            pass
 
     @staticmethod
     def _isEmpty(content):

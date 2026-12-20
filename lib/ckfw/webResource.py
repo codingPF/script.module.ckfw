@@ -14,6 +14,8 @@ try:
 except ImportError:  # Python 2
     from urllib2 import urlopen, Request
 
+from . import utils as pyUtils
+
 
 class WebResource(object):
     """
@@ -29,10 +31,11 @@ class WebResource(object):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:98.0) Gecko/20100101 Firefox/98.0'
     }
 
-    def __init__(self, pAddon, pUrl, pHeader=None, pAbortHook=None, pProgressListener=None, pChunkSize=65536, pTimeout=10):
+    def __init__(self, pAddon, pUrl, pHeader=None, pAbortHook=None, pProgressListener=None, pChunkSize=65536, pTimeout=10, pLogger=None):
         """
         Args:
-            pAddon(Kodi): the addon
+            pAddon(Kodi, optional): the addon. Needed only if pLogger, pAbortHook or
+                pProgressListener are missing
 
             pUrl(str): the url
 
@@ -47,11 +50,14 @@ class WebResource(object):
             pChunkSize(int, optional): bytes per read
 
             pTimeout(int, optional): connection timeout in seconds
+
+            pLogger(Logger, optional): Default: logger of the addon with topic 'WebResource'
         """
         self.addon = pAddon
-        self.logger = pAddon.createLogger('WebResource')
+        self.logger = pLogger if pLogger is not None else pAddon.createLogger('WebResource')
         self.abortHook = pAbortHook if pAbortHook is not None else pAddon.getAbortHook()
-        self.progressListener = pProgressListener if pProgressListener is not None else pAddon.getProgressDialog().updateProgress
+        self.progressListener = pProgressListener if pProgressListener is not None \
+            else pAddon.getProgressDialog().updateProgress
         #
         self.connectionTimeout = pTimeout
         self.chunkSize = pChunkSize
@@ -89,11 +95,7 @@ class WebResource(object):
             content_encoding = (response.info().get('Content-Encoding') or '').strip().lower()
             self.logger.debug('content_encoding {}', content_encoding)
             #
-            content_length = response.info().get('Content-Length')
-            try:
-                content_length = int(content_length) if content_length else 0
-            except ValueError:
-                content_length = 0
+            content_length = pyUtils.content_length(response)
             self.logger.debug('content_length {}', content_length)
             #
             decomp = None
@@ -102,13 +104,7 @@ class WebResource(object):
             # deflate: the first 2 bytes decide between zlib header and raw deflate
             pending = b'' if content_encoding == 'deflate' else None
             #
-            while True:
-                if self.abortHook():
-                    self.logger.info('aborted after {} byte(s) for {}', received, self.url)
-                    raise Exception('Reception interrupted.')
-                buffer = response.read(self.chunkSize)
-                if not buffer:
-                    break
+            for buffer in pyUtils.read_chunks(response, self.chunkSize, self._aborted):
                 received += len(buffer)
                 if pending is not None:
                     pending += buffer
@@ -129,6 +125,13 @@ class WebResource(object):
             #
         self.logger.debug('retrieveAsString {} byte(s) ({} received) in {} sec for {}', len(outputString), received, round(time.time() - self.startTime, 4), self.url)
         return outputString
+
+    def _aborted(self):
+        """ abortHook for the chunk reader: logs the abort """
+        if self.abortHook():
+            self.logger.info('aborted for {}', self.url)
+            return True
+        return False
 
     @staticmethod
     def _deflateDecompressor(head):

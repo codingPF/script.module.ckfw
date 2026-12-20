@@ -6,9 +6,11 @@ Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
 The database is a cache: journal and sync are off for speed, reset() deletes the file.
 SPDX-License-Identifier: MIT
 """
+import threading
 import time
 import sqlite3
 from . import utils as pyUtils
+from .logger import getLogger
 
 
 class SqliteDB(object):
@@ -25,28 +27,51 @@ class SqliteDB(object):
             return dict((k, pyUtils.py2_decode(v) if isinstance(v, str) else v) for k, v in aParams.items())
         return [pyUtils.py2_decode(v) if isinstance(v, str) else v for v in aParams]
 
-    def _run(self, aStmt, aParams, fetch):
-        """ Runs one statement with its own cursor; returns the rows (fetch) or the rowcount """
-        cursor = self.getConnection().cursor()
-        try:
-            if aParams is None:
-                cursor.execute(aStmt)
-            else:
-                cursor.execute(aStmt, self._params(aParams))
-            return cursor.fetchall() if fetch else cursor.rowcount
-        finally:
-            cursor.close()
-
-    def __init__(self, pAddon, databaseFilename):
+    def _run(self, aStmt, aParams, fetch, many=False):
         """
+        Runs one statement with its own cursor; returns the rows (fetch) or the rowcount.
+        many: aParams is a list of parameter sets, the statement runs for each.
+        """
+        with self._lock:
+            cursor = self.getConnection().cursor()
+            try:
+                if many:
+                    cursor.executemany(aStmt, [self._params(p) for p in aParams])
+                elif aParams is None:
+                    cursor.execute(aStmt)
+                else:
+                    cursor.execute(aStmt, self._params(aParams))
+                return cursor.fetchall() if fetch else cursor.rowcount
+            finally:
+                cursor.close()
+
+    def __init__(self, pAddon, databaseFilename, pTimeout=60, pFastMode=True, pLogger=None):
+        """
+        One connection, shared by all threads (calls are serialized by a lock).
+
         Args:
-            pAddon(Kodi): the addon
+            pAddon(Kodi): the addon (for the logger only, may be None)
 
             databaseFilename(str): full pathname of the database file (created on first use)
+
+            pTimeout(int, optional): seconds to wait for a locked database. Default 60
+
+            pFastMode(bool, optional): journal and sync off (faster, a crash while writing
+                can damage the file; fine for a cache). Default True
+
+            pLogger(Logger, optional): Default: logger of the addon with topic 'SqliteDB'
         """
         self.addon = pAddon
-        self.logger = self.addon.createLogger('SqliteDB')
+        self._lock = threading.RLock()
+        if pLogger is not None:
+            self.logger = pLogger
+        elif pAddon is not None:
+            self.logger = pAddon.createLogger('SqliteDB')
+        else:
+            self.logger = getLogger('SqliteDB')
         self.databaseFilename = databaseFilename
+        self.timeout = pTimeout
+        self.fastMode = pFastMode
         self.logger.debug('DB File {}', self.databaseFilename)
         self.conn = None
 
@@ -62,23 +87,31 @@ class SqliteDB(object):
 
     def getConnection(self):
         """ The open connection, opened on first use """
-        if self.conn is None:
-            self.conn = sqlite3.connect(self.databaseFilename, timeout=60)
-            self.conn.execute('pragma synchronous=off')
-            self.conn.execute('pragma journal_mode=off')
-            self.conn.execute('pragma page_size=65536')
-            self.conn.execute('pragma encoding="UTF-8"')
+        with self._lock:
+            if self.conn is None:
+                self.conn = self._connect()
         return self.conn
+
+    def _connect(self):
+        """ Opens the connection (shared by all threads, calls are serialized by the lock) """
+        conn = sqlite3.connect(self.databaseFilename, timeout=self.timeout, check_same_thread=False)
+        if self.fastMode:
+            conn.execute('pragma synchronous=off')
+            conn.execute('pragma journal_mode=off')
+        conn.execute('pragma page_size=65536')
+        conn.execute('pragma encoding="UTF-8"')
+        return conn
 
     def exit(self):
         """ Commits and closes the connection (closed also if the commit fails) """
-        if self.conn is not None:
-            conn = self.conn
-            self.conn = None
-            try:
-                conn.commit()
-            finally:
-                conn.close()
+        with self._lock:
+            if self.conn is not None:
+                conn = self.conn
+                self.conn = None
+                try:
+                    conn.commit()
+                finally:
+                    conn.close()
 
     def execute(self, aStmt, aParams=None):
         """
@@ -133,12 +166,7 @@ class SqliteDB(object):
         Returns:
             int: number of rows changed
         """
-        cursor = self.getConnection().cursor()
-        try:
-            cursor.executemany(aStmt, [self._params(p) for p in aParamsList])
-            rs = cursor.rowcount
-        finally:
-            cursor.close()
+        rs = self._run(aStmt, aParamsList, False, many=True)
         self.logger.debug('rowcount executeMany {}', rs)
         if commit:
             self.commit()
@@ -146,5 +174,6 @@ class SqliteDB(object):
 
     def commit(self):
         """ Commits the open transaction (nothing without connection) """
-        if self.conn is not None:
-            self.conn.commit()
+        with self._lock:
+            if self.conn is not None:
+                self.conn.commit()

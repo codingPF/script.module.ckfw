@@ -18,7 +18,7 @@ SPDX-License-Identifier: MIT
 import xbmc
 
 from . import utils as pyUtils
-from .addon import getAddon, isDebugLogging
+from .addon import getAddonInfo, isDebugLogging
 
 
 class Logger(object):
@@ -41,7 +41,7 @@ class Logger(object):
             return value.decode('utf-8', 'replace')
         return value
 
-    def __init__(self, pPluginName=None, pVersion=None, pClass=None):
+    def __init__(self, pPluginName=None, pVersion=None, pClass=None, pDebugCheck=None):
         """
         Args:
             pPluginName(str, optional): addon id. Default from getAddon()
@@ -49,13 +49,17 @@ class Logger(object):
             pVersion(str, optional): addon version. Default from getAddon()
 
             pClass(str, optional): topic of the logger
+
+            pDebugCheck(function, optional): returns True if debug messages are written.
+                Default: Kodi's setting (addon.isDebugLogging)
         """
-        if pPluginName is None or pVersion is None:
-            addon = getAddon()
-            pPluginName = pPluginName if pPluginName is not None else addon.getAddonInfo('id')
-            pVersion = pVersion if pVersion is not None else addon.getAddonInfo('version')
+        if pPluginName is None:
+            pPluginName = getAddonInfo('id')
+        if pVersion is None:
+            pVersion = getAddonInfo('version')
         self.name = self._to_text(pPluginName)
         self.version = self._to_text(pVersion)
+        self.debugCheck = pDebugCheck if pDebugCheck is not None else isDebugLogging
         self.prefix = None
         self.set_topic(pClass)
 
@@ -67,7 +71,11 @@ class Logger(object):
             topic(str, optional): the topic of the new logger.
                 Default is no topic
         """
-        return Logger(self.name, self.version, topic)
+        return Logger(self.name, self.version, topic, self.debugCheck)
+
+    def isDebug(self):
+        """ True if debug messages are written (check it before building expensive arguments) """
+        return bool(self.debugCheck())
 
     def set_topic(self, topic=None):
         """
@@ -85,7 +93,7 @@ class Logger(object):
 
     def debug(self, message, *args, **kwargs):
         """ Outputs a debug message (not even formatted if Kodi's debug logging is off) """
-        if isDebugLogging():
+        if self.debugCheck():
             self._log(xbmc.LOGDEBUG, message, args, kwargs)
 
     def info(self, message, *args, **kwargs):

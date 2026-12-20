@@ -14,6 +14,7 @@ call), or from the argv given to the constructor.
 Runs on Kodi 18 (Python 2.7) to Kodi 22.
 SPDX-License-Identifier: MIT
 """
+import re
 import sys
 import xbmc
 import xbmcgui
@@ -42,14 +43,21 @@ class Kodi(Singleton):
         'skin.confluence': {'MAIN': 51, 'SHOWS': 51, 'LIST': 504, 'THUMBNAIL': 500},
     }
 
-    def __init__(self, argv=None, viewIds=None):
+    def __init__(self, argv=None, viewIds=None, progressDialog=None, logger=None):
         """
+        Only the first call creates the instance: the arguments of later calls are
+        ignored (a warning is logged). Configure it at the first creation.
+
         Args:
             argv(list, optional): [plugin url, handle, '?query'] of the call.
                 Default: sys.argv, read on each access
 
             viewIds(dict, optional): {skin: {view name: id}}, added to (or replacing)
                 the skins of VIEW_IDS
+
+            progressDialog(KodiProgressDialog, optional): Default: a new one
+
+            logger(Logger, optional): Default: getLogger('Kodi')
         """
         self._addonClass = getAddon()
         self._argv = argv
@@ -60,10 +68,10 @@ class Kodi(Singleton):
         self._viewIds = dict(self.VIEW_IDS)
         if viewIds:
             self._viewIds.update(viewIds)
-        self.log = getLogger('Kodi')
+        self.log = logger if logger is not None else getLogger('Kodi')
         # subclasses usually replace self.logger with their own topic
         self.logger = self.log
-        self._progressDialog = PG.KodiProgressDialog(self)
+        self._progressDialog = progressDialog if progressDialog is not None else PG.KodiProgressDialog(self)
 
     ## call arguments
     def _args(self):
@@ -112,7 +120,7 @@ class Kodi(Singleton):
         return addonPaths.getProfilePath()
 
     def getAddonPath(self):
-        return pyUtils.py2_decode(self._addonClass.getAddonInfo('path'))
+        return addonPaths.getAddonInfo('path')
 
     ## kodi helper
     def getKodiVersion(self):
@@ -123,7 +131,12 @@ class Kodi(Singleton):
         """
         if self._kodiVersion is None:
             xbmc_version = xbmc.getInfoLabel('System.BuildVersion')
-            self._kodiVersion = int(xbmc_version.split('-')[0].split('.')[0])
+            match = re.match(r'\s*(\d+)', xbmc_version or '')
+            if match is None:
+                # unknown format: do not raise on every call, 0 gets the oldest (always working) code path
+                self.log.error('unknown Kodi version {!r}', xbmc_version)
+                return 0
+            self._kodiVersion = int(match.group(1))
         return self._kodiVersion
 
     def translatePath(self, pPath):
@@ -136,9 +149,7 @@ class Kodi(Singleton):
 
     def _text(self, value):
         """ Localized text for a numerical id, '' for None, else the value """
-        if value is None:
-            return ''
-        return self.localizeString(value) if isinstance(value, int) else value
+        return addonPaths.localizeValue(value)
 
     def getAddonHandle(self):
         return self._addon_handle
@@ -165,7 +176,8 @@ class Kodi(Singleton):
         Without name: all parameters as dict of lists.
         """
         if pName is None:
-            return self._parameter
+            # copy: the caller may change it without changing the cached call parameters
+            return dict((k, list(v)) for k, v in self._parameter.items())
         try:
             argument = self._parameter[pName][0]
             argument = pyUtils.py2_decode(argument)
@@ -201,10 +213,17 @@ class Kodi(Singleton):
         window = xbmcgui.Window(xbmcgui.getCurrentWindowId())
         return window.getFocusId()
 
-    def setViewId(self, viewId):
-        """ Switch the view of the current container (-1: no change) """
+    def setViewId(self, viewId, pDelay=10):
+        """
+        Switch the view of the current container (-1: no change)
+
+        Args:
+            viewId(int): view id, -1 for no change
+
+            pDelay(int, optional): milliseconds to wait before the switch. Default 10
+        """
         if viewId > -1:
-            xbmc.sleep(10)
+            xbmc.sleep(pDelay)
             # twice on purpose, some skins ignore the first call
             self.executebuiltin('Container.SetViewMode({})'.format(viewId))
             self.executebuiltin('Container.SetViewMode({})'.format(viewId))

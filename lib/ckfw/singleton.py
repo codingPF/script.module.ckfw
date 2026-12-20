@@ -25,7 +25,24 @@ class _Singleton(type):
             with cls._lock:
                 if cls not in cls._instances:
                     cls._instances[cls] = super(_Singleton, cls).__call__(*args, **kwargs)
+        elif args or kwargs:
+            _warnIgnoredArguments(cls)
         return cls._instances[cls]
+
+
+_warned = set()
+
+
+def _warnIgnoredArguments(cls):
+    """ Arguments of a second call are not used: say so in the log, once per class (never raises) """
+    if cls in _warned:
+        return
+    _warned.add(cls)
+    try:
+        from .logger import getLogger  # lazy: the logger needs the Kodi modules
+        getLogger('Singleton').warning('{} exists already, the arguments of this call are ignored', cls.__name__)
+    except Exception:  # pylint: disable=broad-except
+        pass
 
 
 # Python 2 and 3 compatible way to use a metaclass
@@ -40,8 +57,10 @@ class Singleton(_Singleton('SingletonMeta', (object,), {})):
         with _Singleton._lock:
             if cls is None:
                 _Singleton._instances.clear()
+                _warned.clear()
             else:
                 _Singleton._instances.pop(cls, None)
+                _warned.discard(cls)
 
 
 # module level name kept for existing code

@@ -61,20 +61,21 @@ def py2_decode(s, encoding='utf-8'):
     return s
 
 
+def _py2_value_to_utf(v):
+    """ One value: dicts and lists recursively, other values via py2_encode """
+    if isinstance(v, dict):
+        return py2_dict_to_utf(v)
+    if isinstance(v, list):
+        return py2_array_to_utf(v)
+    return py2_encode(v)
+
+
 def py2_array_to_utf(a):
     """
     Build a new list. In Python 2 all ``unicode`` elements are encoded to ``str``
     (nested lists and dicts included). In Python 3 the elements are not changed.
     """
-    autf = []
-    for v in a:
-        if isinstance(v, dict):
-            autf.append(py2_dict_to_utf(v))
-        elif isinstance(v, list):
-            autf.append(py2_array_to_utf(v))
-        else:
-            autf.append(py2_encode(v))
-    return autf
+    return [_py2_value_to_utf(v) for v in a]
 
 
 def py2_dict_to_utf(d):
@@ -82,15 +83,7 @@ def py2_dict_to_utf(d):
     Build a new dict. In Python 2 all ``unicode`` values are encoded to ``str``
     (nested lists and dicts included). In Python 3 the values are not changed.
     """
-    dutf = {}
-    for k, v in list(d.items()):
-        if isinstance(v, dict):
-            dutf[k] = py2_dict_to_utf(v)
-        elif isinstance(v, list):
-            dutf[k] = py2_array_to_utf(v)
-        else:
-            dutf[k] = py2_encode(v)
-    return dutf
+    return dict((k, _py2_value_to_utf(v)) for k, v in list(d.items()))
 
 
 #########################################################################
@@ -473,23 +466,50 @@ def build_external_url(pHost, pQuery):
     return pHost + '?' + urlencode(py2_dict_to_utf(params))
 
 
-def _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook):
-    aborthook = aborthook if aborthook is not None else lambda: False
-    reporthook = reporthook if reporthook is not None else lambda p: True
-    info = src.info()
+def content_length(response):
+    """ Content-Length of an open url as int, 0 if missing or invalid """
+    info = response.info()
     length = info.get('Content-Length') if info else None
-    total_size = int(length.strip()) if length else 0
+    try:
+        return int(length.strip()) if length else 0
+    except ValueError:
+        return 0
+
+
+def read_chunks(src, chunk_size, aborthook=None):
+    """
+    Generator: the chunks of an open url until it is empty.
+
+    Args:
+        src: object with ``read(size)``
+
+        chunk_size(int): bytes per read
+
+        aborthook(function, optional): called before each read.
+            If it returns True an Exception is raised.
+
+    Raises:
+        Exception: 'Reception interrupted.' on abort
+    """
+    aborthook = aborthook if aborthook is not None else (lambda: False)
+    while True:
+        if aborthook():
+            raise Exception('Reception interrupted.')
+        chunk = src.read(chunk_size)
+        if not chunk:
+            return
+        yield chunk
+
+
+def _chunked_url_copier(src, dst, reporthook, chunk_size, aborthook):
+    reporthook = reporthook if reporthook is not None else (lambda p: True)
+    total_size = content_length(src)
     done = 0
     reporthook(0)
-    while not aborthook():
-        byteStringchunk = src.read(chunk_size)
-        if not byteStringchunk:
-            # operation has finished
-            reporthook(100)
-            return
-        dst.write(byteStringchunk)
-        done += len(byteStringchunk)
+    for chunk in read_chunks(src, chunk_size, aborthook):
+        dst.write(chunk)
+        done += len(chunk)
         if total_size > 0:
             reporthook(min(100, int(done * 100 / total_size)))
-    # abort requested
-    raise Exception('Reception interrupted.')
+    # operation has finished
+    reporthook(100)

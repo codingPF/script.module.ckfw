@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT
 """
 import time
 import datetime
+import numbers
 import xbmcplugin
 import xbmcgui
 from . import utils as pyUtils
@@ -33,24 +34,33 @@ class KodiUI(object):
         Air date as local datetime (naive), None if missing or invalid.
 
         Args:
-            value(str|int|float): epoch seconds (UTC), or text 'YYYY-MM-DD',
+            value(str|int|float): epoch seconds (UTC, number or digits as text), or text 'YYYY-MM-DD',
                 'YYYY-MM-DD HH:MM:SS' or 'YYYY-MM-DDTHH:MM:SS...' (local time,
                 anything after the seconds is ignored)
         """
         if not value:
             return None
         try:
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(value, numbers.Real) and not isinstance(value, bool):
                 return datetime.datetime.fromtimestamp(int(value))
             text = pyUtils.py2_decode(value).strip()
+            if text.isdigit() and len(text) != 8:
+                # epoch seconds as text (a date is never written without separators)
+                return datetime.datetime.fromtimestamp(int(text))
             if len(text) == 10:
-                return datetime.datetime.strptime(text, '%Y-%m-%d')
+                return datetime.datetime(int(text[0:4]), int(text[5:7]), int(text[8:10]))
+            if len(text) >= 19 and text[4] == '-' and text[7] == '-' and text[10] in ' T' \
+                    and text[13] == ':' and text[16] == ':':
+                # the usual format without strptime (slow, many items)
+                return datetime.datetime(int(text[0:4]), int(text[5:7]), int(text[8:10]),
+                                         int(text[11:13]), int(text[14:16]), int(text[17:19]))
             return datetime.datetime.strptime(text[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S')
         except (TypeError, ValueError, OverflowError, OSError, AttributeError):
             return None
 
     def __init__(self, pAddon, pContentType='video', pSortMethods=None, pCacheToDisc=False,
-                 pAiredFormat=30101, pModeParam='mode', pUrlParam='urlB64', pArtTypes=None):
+                 pAiredFormat=30101, pModeParam='mode', pUrlParam='urlB64', pArtTypes=None,
+                 pPlotFromTitle=True, pLogger=None):
         """
         Args:
             pAddon(Kodi): the addon
@@ -71,9 +81,14 @@ class KodiUI(object):
             pUrlParam(str, optional): url parameter for the base64 url in addDirectories/addItems
 
             pArtTypes(list, optional): art types that get the icon. Default ART_TYPES
+
+            pPlotFromTitle(bool, optional): addItems uses the title as plot. Default True
+
+            pLogger(Logger, optional): Default: logger of the addon with topic 'KodiUI'
         """
         self.addon = pAddon
-        self.logger = pAddon.createLogger('KodiUI')
+        self.logger = pLogger if pLogger is not None else pAddon.createLogger('KodiUI')
+        self.plotFromTitle = pPlotFromTitle
         #
         self.allSortMethods = [
             xbmcplugin.SORT_METHOD_UNSORTED,
@@ -102,24 +117,63 @@ class KodiUI(object):
         """ Plugin url of an entry: mode and the entry url as base64 """
         return self.addon.generateUrl({
             self.modeParam: (pmode or e.mode),
-            self.urlParam: pyUtils.b64encode(e.url)
+            self.urlParam: pyUtils.b64encode(e.url or '')
         })
 
     def addDirectories(self, pDataArray, pmode=None):
         """ A folder for each entry (attributes mode, id, title, url, image) """
-        self.logger.debug('addDirectory')
+        debug = self.logger.isDebug()
         for e in pDataArray:
-            self.logger.debug('addDirectory {} : {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.url, e.image)
+            if debug:
+                self.logger.debug('addDirectory {} : {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.url, e.image)
             self.addDirectoryItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pIcon=e.image)
 
     def addItems(self, pDataArray, pmode=None):
         """ A playable item for each entry (attributes mode, id, title, channel, aired, duration, image, url) """
-        self.logger.debug('addItems')
+        debug = self.logger.isDebug()
         for e in pDataArray:
-            self.logger.debug('addItems {} : {} - {} - {} - {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.channel, e.aired, e.duration, e.image, e.url)
-            self.addListItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pPlot=e.title, pDuration=e.duration, pAired=e.aired, pIcon=e.image)
+            if debug:
+                self.logger.debug('addItems {} : {} - {} - {} - {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.channel, e.aired, e.duration, e.image, e.url)
+            self.addListItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pPlot=e.title if self.plotFromTitle else None, pDuration=e.duration, pAired=e.aired, pIcon=e.image)
 
     ######################################
+
+    @staticmethod
+    def _setInfoLabels(listItem, pTitle, sortTitle, plot, duration, aired, airedstring):
+        """ Kodi 18-19: video info labels (type 'video' gives plot and aired date) """
+        info_labels = {
+            'title': pTitle,
+            'sorttitle': sortTitle,
+            'tvshowtitle': pTitle,
+            'plot': plot
+        }
+        if duration:
+            info_labels['duration'] = duration
+        if aired is not None:
+            info_labels['date'] = pyUtils.py2_decode(aired.strftime('%d.%m.%Y'))  # DD.MM.YYYY
+            info_labels['aired'] = airedstring[:10]
+            info_labels['premiered'] = airedstring[:10]
+            info_labels['year'] = aired.year
+            info_labels['dateadded'] = airedstring
+        listItem.setInfo(type='video', infoLabels=info_labels)
+
+    @staticmethod
+    def _setInfoTag(listItem, pTitle, sortTitle, plot, duration, aired, airedstring):
+        """ Kodi 20+: InfoTag API """
+        tag = listItem.getVideoInfoTag()
+        tag.setTitle(pTitle)
+        tag.setOriginalTitle(pTitle)
+        tag.setSortTitle(sortTitle)
+        tag.setTvShowTitle(pTitle)
+        tag.setPlot(plot)
+        if duration:
+            tag.setDuration(duration)
+        if aired is not None:
+            tag.setDateAdded(airedstring)  # YYYY-MM-DD HH:MM:SS
+            tag.setFirstAired(airedstring[:10])
+            tag.setPremiered(airedstring[:10])
+            tag.setYear(aired.year)
+            listItem.setDateTime(airedstring.replace(' ', 'T'))  # YYYY-MM-DDThh:mm:ss
 
     def addDirectoryItem(self, pTitle, pUrl, pSortTitle=None, pIcon=None, pContextMenu=None):
         """ A folder; see addListItem """
@@ -155,55 +209,30 @@ class KodiUI(object):
 
             pContextMenu(list, optional): [(title, action), ...]
 
-            pPlayable(str, optional): 'True' or 'False'
+            pPlayable(bool|str, optional): True/'True' (default) or False/'False'
 
             pFolder(bool, optional): the item is a folder
         """
         pTitle = pTitle if pTitle is not None else ''
+        playable = pPlayable in (True, 'True', 'true')
+        pPlayable = 'True' if playable else 'False'
         listItem = xbmcgui.ListItem(label=pTitle, path=pUrl, offscreen=True)
         #
-        if pPlayable == 'True':
+        if playable:
             sortTitle = pSortTitle if pSortTitle else pTitle.lower()
             plot = pPlot if pPlot else ''
             duration = self._seconds(pDuration)
             aired = self._aired(pAired)
+            airedstring = None
             if aired is not None:
-                airedstring = pyUtils.py2_decode(aired.strftime('%Y-%m-%d %H:%M:%S'))
+                airedstring = pyUtils.py2_decode(aired.strftime('%Y-%m-%d %H:%M:%S'))  # YYYY-MM-DD HH:MM:SS
                 if self.airedFormat:
                     plot = self.airedFormat.format(airedstring) + plot
             #
             if self.addon.getKodiVersion() < 20:
-                info_labels = {
-                    'title': pTitle,
-                    'sorttitle': sortTitle,
-                    'tvshowtitle': pTitle,
-                    'plot': plot
-                }
-                if duration:
-                    info_labels['duration'] = duration
-                if aired is not None:
-                    info_labels['date'] = pyUtils.py2_decode(aired.strftime('%d.%m.%Y'))
-                    info_labels['aired'] = airedstring[:10]
-                    info_labels['premiered'] = airedstring[:10]
-                    info_labels['year'] = aired.year
-                    info_labels['dateadded'] = airedstring
-                # type is video to have plot and aired date etc.
-                listItem.setInfo(type='video', infoLabels=info_labels)
+                self._setInfoLabels(listItem, pTitle, sortTitle, plot, duration, aired, airedstring)
             else:
-                tag = listItem.getVideoInfoTag()
-                tag.setTitle(pTitle)
-                tag.setOriginalTitle(pTitle)
-                tag.setSortTitle(sortTitle)
-                tag.setTvShowTitle(pTitle)
-                tag.setPlot(plot)
-                if duration:
-                    tag.setDuration(duration)
-                if aired is not None:
-                    tag.setDateAdded(airedstring)  # YYYY-MM-DD HH:MM:SS
-                    tag.setFirstAired(airedstring[:10])
-                    tag.setPremiered(airedstring[:10])
-                    tag.setYear(aired.year)
-                    listItem.setDateTime(airedstring.replace(' ', 'T'))  # YYYY-MM-DDThh:mm:ss
+                self._setInfoTag(listItem, pTitle, sortTitle, plot, duration, aired, airedstring)
         #
         listItem.setProperty('IsPlayable', pPlayable)
         #
@@ -234,3 +263,6 @@ class KodiUI(object):
         xbmcplugin.endOfDirectory(handle, cacheToDisc=self.cacheToDisc)
         #
         self.logger.debug('generated {} item(s) in {} sec', len(self.listItems), round(time.time() - self.startTime, 4))
+        # a second listing with this object starts empty
+        self.listItems = []
+        self.startTime = time.time()
