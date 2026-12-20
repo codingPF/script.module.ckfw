@@ -2,14 +2,14 @@
 """
 Cache and permanent store for picklable data.
 
-    cache = cCache(cacheTime=6 * 3600)              # files in <profile>/cache
+    cache = Cache(cacheTime=6 * 3600)              # files in <profile>/cache
     data = cache.get(url)
     if data is None:
         data = load(url)
         cache.set(url, data)
 
-    cache = cCache(useMemory=True)                  # window properties, lost on Kodi restart
-    store = cStore()                                # files in <profile>/data, no expiry
+    cache = Cache(useMemory=True)                  # window properties, lost on Kodi restart
+    store = Store()                                # files in <profile>/data, no expiry
     store.set('watched', ids)
 
 Keys are any text (hashed with md5). Entries keep the time they were written;
@@ -27,12 +27,10 @@ import pickle
 import time
 import uuid
 
-import xbmc
 import xbmcgui
-import xbmcvfs
 
 from . import utils as pyUtils
-from .addon import getAddon
+from .addon import getAddon, getProfilePath
 from .logger import getLogger
 
 # Protocol 2 can be read by Python 2 and 3
@@ -42,40 +40,24 @@ FILE_EXT = '.cache'
 TMP_EXT = '.tmp'
 
 
-def _keyHash(key):
-    """ md5 of the key as hex text; '' and None count as 'empty' """
-    if key is None:
-        key = ''
-    if not isinstance(key, (bytes, type(u''))):
-        key = u'{}'.format(key)
-    if isinstance(key, type(u'')):
-        key = key.encode('utf-8')
-    key = key.strip() or b'empty'
-    return hashlib.md5(key).hexdigest()
+class _CacheStrategy(object):
+    """ Base of the storages. cacheTime in seconds, < 0 or None: no expiry """
 
+    @staticmethod
+    def _keyHash(key):
+        """ md5 of the key as hex text; '' and None count as 'empty' """
+        if key is None:
+            key = ''
+        if not isinstance(key, (bytes, type(u''))):
+            key = u'{}'.format(key)
+        if isinstance(key, type(u'')):
+            key = key.encode('utf-8')
+        key = key.strip() or b'empty'
+        return hashlib.md5(key).hexdigest()
 
-def _profilePath():
-    """ The profile folder of the addon as a real path (xbmcvfs since Kodi 19, xbmc before) """
-    path = pyUtils.py2_decode(getAddon().getAddonInfo('profile'))
-    if hasattr(xbmcvfs, 'translatePath'):
-        return pyUtils.py2_decode(xbmcvfs.translatePath(path))
-    return pyUtils.py2_decode(xbmc.translatePath(path))
-
-
-def _isValid(cachedTime, cacheTime):
-    return cacheTime is None or cacheTime < 0 or (time.time() - cachedTime) < cacheTime
-
-
-def _replace(src, dst):
-    """ Replace dst by src; atomic where the system can (os.replace since Python 3.3) """
-    if hasattr(os, 'replace'):
-        os.replace(src, dst)
-    elif not pyUtils.file_rename(src, dst):
-        raise OSError('rename failed: {}'.format(dst))
-
-
-class CacheStrategy(object):
-    """ Interface of the storages. cacheTime in seconds, < 0 or None: no expiry """
+    @staticmethod
+    def _isValid(cachedTime, cacheTime):
+        return cacheTime is None or cacheTime < 0 or (time.time() - cachedTime) < cacheTime
 
     def get(self, key, cacheTime=-1):
         raise NotImplementedError
@@ -90,7 +72,7 @@ class CacheStrategy(object):
         raise NotImplementedError
 
 
-class MemoryCacheStrategy(CacheStrategy):
+class MemoryCacheStrategy(_CacheStrategy):
     """
     Entries as properties of the home window (10000): shared by all plugin calls,
     lost on Kodi restart. clearAll removes only the entries of this addon
@@ -104,7 +86,7 @@ class MemoryCacheStrategy(CacheStrategy):
         self._indexKey = self.prefix + u'keys'
 
     def _fullKey(self, key):
-        return self.prefix + _keyHash(key)
+        return self.prefix + self._keyHash(key)
 
     def _index(self):
         value = pyUtils.py2_decode(self._win.getProperty(self._indexKey))
@@ -117,7 +99,7 @@ class MemoryCacheStrategy(CacheStrategy):
             if not data:
                 return None
             cachedTime, content = pickle.loads(binascii.unhexlify(data.strip()))
-            if _isValid(cachedTime, cacheTime):
+            if self._isValid(cachedTime, cacheTime):
                 return content
             self.logger.debug('expired: {}', key)
         except Exception as e:  # pylint: disable=broad-except
@@ -146,7 +128,7 @@ class MemoryCacheStrategy(CacheStrategy):
         self._win.clearProperty(self._indexKey)
 
 
-class FileCacheStrategy(CacheStrategy):
+class FileCacheStrategy(_CacheStrategy):
     """
     One file per entry in <profile>/<subdir>, name = md5 of the key.
 
@@ -160,7 +142,7 @@ class FileCacheStrategy(CacheStrategy):
     def __init__(self, subdir='cache', deleteOnError=True):
         self.logger = getLogger(__name__)
         self.deleteOnError = deleteOnError
-        self.cacheDir = os.path.join(_profilePath(), subdir)
+        self.cacheDir = os.path.join(getProfilePath(create=False), subdir)
         if not os.path.isdir(self.cacheDir):
             try:
                 os.makedirs(self.cacheDir)
@@ -169,7 +151,7 @@ class FileCacheStrategy(CacheStrategy):
                     raise
 
     def _filename(self, key):
-        return os.path.join(self.cacheDir, _keyHash(key) + FILE_EXT)
+        return os.path.join(self.cacheDir, self._keyHash(key) + FILE_EXT)
 
     @staticmethod
     def _read(filename):
@@ -187,7 +169,7 @@ class FileCacheStrategy(CacheStrategy):
             if self.deleteOnError:
                 pyUtils.file_remove(filename)
             return None
-        if _isValid(cachedTime, cacheTime):
+        if self._isValid(cachedTime, cacheTime):
             return content
         self.logger.debug('expired: {}', key)
         pyUtils.file_remove(filename)
@@ -201,7 +183,8 @@ class FileCacheStrategy(CacheStrategy):
             data = pickle.dumps((time.time(), content), PICKLE_PROTOCOL)
             with io.open(tmp, 'wb') as f:
                 f.write(data)
-            _replace(tmp, filename)
+            if not pyUtils.file_rename(tmp, filename):
+                raise OSError('rename failed: {}'.format(filename))
         except Exception as e:  # pylint: disable=broad-except
             self.logger.error('write cache error {} for {}', e, pyUtils.py2_decode(u'{}'.format(key))[:80])
             pyUtils.file_remove(tmp)
@@ -246,7 +229,7 @@ class FileCacheStrategy(CacheStrategy):
             pyUtils.file_remove(os.path.join(self.cacheDir, name))
 
 
-class cStore(object):
+class Store(object):
     """
     Data that should stay (e.g. watched state): files in <profile>/data without expiry.
     Separate from the cache, so clearAll/clearExpired of the cache never touch it.
@@ -268,7 +251,7 @@ class cStore(object):
         self._strategy.clear(key)
 
 
-class cCache(object):
+class Cache(object):
     """
     The cache for an addon.
 

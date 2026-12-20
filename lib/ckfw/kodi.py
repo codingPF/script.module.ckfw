@@ -13,7 +13,6 @@ SPDX-License-Identifier: MIT
 import sys
 import time
 import xbmc
-import xbmcvfs
 import xbmcgui
 import xbmcplugin
 try:
@@ -28,6 +27,7 @@ except ImportError:
 from .singleton import Singleton
 from .logger import Logger
 from .addon import getAddon
+from . import addon as addonPaths
 from . import utils as pyUtils
 from . import kodiProgressDialog as PG
 
@@ -66,10 +66,7 @@ class Kodi(Singleton):
     ## General Plugin info
     def getAddonDataPath(self):
         """ The profile folder of the addon (addon_data), created if missing """
-        path = self.translatePath(self._addonClass.getAddonInfo('profile'))
-        if not xbmcvfs.exists(path):
-            xbmcvfs.mkdirs(path)
-        return path
+        return addonPaths.getProfilePath()
 
     def getAddonPath(self):
         return pyUtils.py2_decode(self._addonClass.getAddonInfo('path'))
@@ -88,10 +85,7 @@ class Kodi(Singleton):
 
     def translatePath(self, pPath):
         """ special:// path to a real path (xbmcvfs since Kodi 19, xbmc before) """
-        path = pyUtils.py2_decode(pPath)
-        if hasattr(xbmcvfs, 'translatePath'):
-            return pyUtils.py2_decode(xbmcvfs.translatePath(path))
-        return pyUtils.py2_decode(xbmc.translatePath(path))
+        return addonPaths.translatePath(pPath)
 
     def localizeString(self, pParam):
         """ Localized text of a string id, the id as text if there is none """

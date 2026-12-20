@@ -350,7 +350,8 @@ def file_remove(name):
 
 def file_rename(srcname, dstname):
     """
-    Rename a file, an existing destination is replaced.
+    Rename a file, an existing destination is replaced
+    (atomic with os.replace since Python 3.3, else remove and rename on Windows).
     Returns True on success.
 
     Args:
@@ -359,10 +360,10 @@ def file_rename(srcname, dstname):
     """
     if file_exists(srcname):
         try:
-            os.rename(srcname, dstname)
+            getattr(os, 'replace', os.rename)(srcname, dstname)
             return True
         except OSError:
-            # maybe windows on overwrite. try non atomic rename
+            # Python 2 on Windows: rename does not overwrite, try non atomic
             try:
                 os.remove(dstname)
                 os.rename(srcname, dstname)
