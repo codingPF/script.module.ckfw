@@ -7,6 +7,7 @@ SPDX-License-Identifier: MIT
 """
 
 import base64
+import binascii
 import calendar
 import datetime
 import io
@@ -16,6 +17,7 @@ import re
 import stat
 import sys
 import time
+import zlib
 from contextlib import closing
 try:
     # Python 3.x
@@ -215,6 +217,49 @@ def b64decode(pMessage):
     if isinstance(pMessage, TEXT_TYPE):
         pMessage = pMessage.encode('ascii')
     return base64.b64decode(pMessage).decode('utf-8')
+
+
+_URLSAFE_B64 = re.compile(r'^[A-Za-z0-9_-]*$')
+
+
+def json_to_b64(data):
+    """
+    Pack json data (dict, list, ...) into a compact, url safe text:
+    json -> zlib -> url safe base64 without trailing '='.
+    The result contains only A-Z, a-z, 0-9, '-' and '_'.
+
+    Use ``b64_to_json`` to unpack.
+    """
+    json_text = json.dumps(data, separators=(',', ':'))
+    if isinstance(json_text, TEXT_TYPE):
+        json_text = json_text.encode('utf-8')
+    packed = base64.urlsafe_b64encode(zlib.compress(json_text))
+    return packed.decode('ascii').rstrip('=')
+
+
+def b64_to_json(pText):
+    """
+    Unpack a text (or bytes) created by ``json_to_b64``. Trailing '='
+    are optional.
+
+    Raises:
+        ValueError: if the text is not a valid packed json
+    """
+    if isinstance(pText, bytes):
+        try:
+            pText = pText.decode('ascii')
+        except UnicodeDecodeError:
+            raise ValueError('invalid characters in base64 text')
+    payload = pText.strip().rstrip('=')
+    if not _URLSAFE_B64.match(payload):
+        raise ValueError('invalid characters in base64 text')
+    payload += '=' * (-len(payload) % 4)
+    try:
+        json_text = zlib.decompress(base64.urlsafe_b64decode(payload.encode('ascii'))).decode('utf-8')
+    except (TypeError, binascii.Error, zlib.error) as err:
+        # Python 2 raises TypeError on wrong padding
+        raise ValueError('invalid packed json: {}'.format(err))
+    return json.loads(json_text)
 
 
 #########################################################################
