@@ -1,18 +1,61 @@
 # -*- coding: utf-8 -*-
-# SPDX-License-Identifier: MIT
 """
-The logger module
+The logger module: writes to the Kodi log with a prefix
+``[<addon id>-<version>:<topic>]: ``.
 
+    class SomeClass(object):
+        log = getLogger(__name__)            # addon id and version from getAddon()
+
+        def doSomething(self):
+            self.log.debug('loading {}', self.url)
+            self.log.info('loaded {count} items', count=len(items))
+
+Placeholders use ``str.format``. Without arguments the message is written
+as it is, so '{' in a message is fine. Logging never raises.
+Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
+SPDX-License-Identifier: MIT
 """
-from . import utils as pyUtils
 import xbmc
+
+from . import utils as pyUtils
+from .addon import getAddon
+
+
+def getLogger(topic=None):
+    """ A logger for a topic (e.g. ``__name__``), addon id and version from getAddon() """
+    return Logger(None, None, topic)
+
+
+def _info_level():
+    # Kodi 18 shows LOGINFO only in the debug log, LOGNOTICE is the visible level.
+    # Kodi 19+ has no LOGNOTICE, LOGINFO is visible there.
+    return getattr(xbmc, 'LOGNOTICE', xbmc.LOGINFO)
+
+
+def _to_text(value):
+    """ Python 2: bytes to unicode (utf-8, never fails); other values unchanged """
+    if pyUtils.PY2 and isinstance(value, str):
+        return value.decode('utf-8', 'replace')
+    return value
 
 
 class Logger(object):
 
-    def __init__(self, pPluginName, pVersion, pClass=None):
-        self.name = pPluginName
-        self.version = pVersion
+    def __init__(self, pPluginName=None, pVersion=None, pClass=None):
+        """
+        Args:
+            pPluginName(str, optional): addon id. Default from getAddon()
+
+            pVersion(str, optional): addon version. Default from getAddon()
+
+            pClass(str, optional): topic of the logger
+        """
+        if pPluginName is None or pVersion is None:
+            addon = getAddon()
+            pPluginName = pPluginName if pPluginName is not None else addon.getAddonInfo('id')
+            pVersion = pVersion if pVersion is not None else addon.getAddonInfo('version')
+        self.name = _to_text(pPluginName)
+        self.version = _to_text(pVersion)
         self.prefix = None
         self.set_topic(pClass)
 
@@ -22,7 +65,7 @@ class Logger(object):
 
         Args:
             topic(str, optional): the topic of the new logger.
-                Default is the same topic of `self`
+                Default is no topic
         """
         return Logger(self.name, self.version, topic)
 
@@ -36,31 +79,44 @@ class Logger(object):
                 no topic. Default is `None`
         """
         if topic is None:
-            self.prefix = '[%s-%s]: ' % (self.name, self.version)
+            self.prefix = u'[%s-%s]: ' % (self.name, self.version)
         else:
-            self.prefix = '[%s-%s:%s]: ' % (self.name, self.version, topic)
+            self.prefix = u'[%s-%s:%s]: ' % (self.name, self.version, _to_text(topic))
 
-    def debug(self, message, *args):
+    def debug(self, message, *args, **kwargs):
         """ Outputs a debug message """
-        self._log(xbmc.LOGDEBUG, message, *args)
+        self._log(xbmc.LOGDEBUG, message, args, kwargs)
 
-    def info(self, message, *args):
-        """ Outputs an info message """
-        self._log(xbmc.LOGINFO, message, *args)
+    def info(self, message, *args, **kwargs):
+        """ Outputs an info message (visible without debug logging) """
+        self._log(_info_level(), message, args, kwargs)
 
-    def warn(self, message, *args):
+    def warning(self, message, *args, **kwargs):
         """ Outputs a warning message """
-        self._log(xbmc.LOGWARNING, message, *args)
+        self._log(xbmc.LOGWARNING, message, args, kwargs)
 
-    def error(self, message, *args):
+    # older name
+    warn = warning
+
+    def error(self, message, *args, **kwargs):
         """ Outputs an error message """
-        self._log(xbmc.LOGERROR, message, *args)
+        self._log(xbmc.LOGERROR, message, args, kwargs)
 
-    def _log(self, level, message, *args):
-        parts = []
-        for arg in args:
-            part = arg
-            part = pyUtils.py2_encode(part)
-            parts.append(part)
-        message = pyUtils.py2_encode(message)
-        xbmc.log(self.prefix + message.format(*parts), level=level)
+    def _format(self, message, args, kwargs):
+        message = _to_text(message)
+        if not isinstance(message, pyUtils.TEXT_TYPE):
+            message = u'{}'.format(message)
+        if args or kwargs:
+            try:
+                message = message.format(*[_to_text(a) for a in args],
+                                         **dict((k, _to_text(v)) for k, v in kwargs.items()))
+            except Exception as err:
+                # a wrong placeholder must not break the addon
+                message = u'{} {!r} {!r} (format error: {})'.format(message, args, kwargs, err)
+        return self.prefix + message
+
+    def _log(self, level, message, args, kwargs):
+        try:
+            xbmc.log(pyUtils.py2_encode(self._format(message, args, kwargs)), level)
+        except Exception:
+            pass
