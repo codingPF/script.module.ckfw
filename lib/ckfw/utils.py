@@ -18,6 +18,7 @@ import re
 import stat
 import sys
 import time
+import xml.etree.ElementTree as ET
 import zlib
 # Kodi runs every plugin call in a new interpreter of the same process: without this import at load
 # time strptime may fail in a later call ("'NoneType' object is not callable", ImportError _strptime)
@@ -160,20 +161,55 @@ def date_from_iso(pText):
         return None
 
 
-def local_time_from_epoch(pEpoch):
+def local_datetime_from_epoch(pEpoch):
     """
-    Local time 'YYYY-MM-DD HH:MM:SS' of epoch seconds (number or digits as text).
+    Local time (naive datetime) of epoch seconds (number or digits as text).
 
     Returns:
-        str: the local time as text, None if the value is no valid epoch
+        datetime.datetime: the local time, None if the value is no valid epoch
         (e.g. milliseconds: Python 3 raises OSError on Windows, ValueError or OverflowError elsewhere)
     """
     if isinstance(pEpoch, bool) or not isinstance(pEpoch, (numbers.Real, TEXT_TYPE, str)) or pEpoch == '':
         return None
     try:
-        local = datetime.datetime.fromtimestamp(int(float(pEpoch)))
-        return py2_decode(local.strftime('%Y-%m-%d %H:%M:%S'))
+        return datetime.datetime.fromtimestamp(int(float(pEpoch)))
     except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def local_time_from_epoch(pEpoch):
+    """
+    Local time 'YYYY-MM-DD HH:MM:SS' of epoch seconds (see local_datetime_from_epoch).
+
+    Returns:
+        str: the local time as text, None if the value is no valid epoch
+    """
+    local = local_datetime_from_epoch(pEpoch)
+    return None if local is None else py2_decode(local.strftime('%Y-%m-%d %H:%M:%S'))
+
+
+def epoch_or_none(pTimestamp, pPattern):
+    """
+    Epoch seconds of a timestamp text (see epoch_from_timestamp), None if it is missing or invalid.
+
+    Args:
+        pTimestamp(str): e.g. '2026-12-19T19:00:00+0000'
+
+        pPattern(str): strptime pattern, a trailing %z accepts 'Z', '+0100' and '+01:00'
+    """
+    if not pTimestamp or not isinstance(pTimestamp, (TEXT_TYPE, str)):
+        return None
+    try:
+        return epoch_from_timestamp(pTimestamp, pPattern)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def int_or_none(pValue):
+    """ A number or a number as text ('90', '90.7') as int (cut off), None if missing or invalid """
+    try:
+        return int(float(pValue))
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -224,9 +260,14 @@ def json_loads(pText):
     Parse a json text. Objects keep the order of the text, also in Python 2
     (there as OrderedDict, a dict).
 
+    Args:
+        pText(str|bytes): the json text, bytes as utf-8
+
     Raises:
         ValueError: no json
     """
+    if isinstance(pText, bytes):
+        pText = pText.decode('utf-8')
     if PY2:
         return json.loads(pText, object_pairs_hook=OrderedDict)
     return json.loads(pText)
@@ -237,10 +278,26 @@ def html_unescape(pText):
     return _html_unescape(py2_decode(pText))
 
 
+def xml_fromstring(pText):
+    """
+    Parse a xml document; text is passed as utf-8 bytes (Python 2 cannot parse text with
+    non-ascii characters)
+
+    Returns:
+        xml.etree.ElementTree.Element: the root element
+
+    Raises:
+        xml.etree.ElementTree.ParseError: no xml
+    """
+    if isinstance(pText, TEXT_TYPE):
+        pText = pText.encode('utf-8')
+    return ET.fromstring(pText)
+
+
 def loadJson(filename):
-    """ Read a json file (utf-8) """
+    """ Read a json file (utf-8), objects in the order of the file (see json_loads) """
     with io.open(filename, 'r', encoding='utf-8') as json_file:
-        return json.load(json_file)
+        return json_loads(json_file.read())
 
 
 def saveJson(filename, data):
@@ -316,7 +373,7 @@ def b64_to_json(pText):
     except (TypeError, binascii.Error, zlib.error) as err:
         # Python 2 raises TypeError on wrong padding
         raise ValueError('invalid packed json: {}'.format(err))
-    return json.loads(json_text)
+    return json_loads(json_text)
 
 
 #########################################################################

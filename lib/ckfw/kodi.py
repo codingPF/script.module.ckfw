@@ -205,6 +205,10 @@ class Kodi(Singleton):
             listitem.setSubtitles(pSubTitle)
         xbmcplugin.setResolvedUrl(self._addon_handle, True, listitem)
 
+    def endOfDirectory(self, pCacheToDisc=False):
+        """ Ends a listing (also an empty one, e.g. after a dialog) """
+        xbmcplugin.endOfDirectory(self._addon_handle, cacheToDisc=pCacheToDisc)
+
     def playFailed(self, pMessage=None):
         """
         Ends a play call without video (Kodi does not wait endlessly)

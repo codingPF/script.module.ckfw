@@ -102,7 +102,7 @@ class Params(dict):
 
     def from_json(self, json_str):
         """ Add the content of a json object text. Returns self. """
-        return self._update_from(json.loads(json_str))
+        return self._update_from(pyUtils.json_loads(json_str))
 
     def to_base64(self):
         """ Content as compact, url safe text (see ``utils.json_to_b64``) """

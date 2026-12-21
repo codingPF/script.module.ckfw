@@ -9,10 +9,12 @@ import time
 import zlib
 from contextlib import closing
 
+# HTTPError and URLError are imported by the addons from here (no Python 2 switch there)
 try:
     from urllib.request import urlopen, Request
+    from urllib.error import HTTPError, URLError  # noqa: F401  pylint: disable=unused-import
 except ImportError:  # Python 2
-    from urllib2 import urlopen, Request
+    from urllib2 import urlopen, Request, HTTPError, URLError  # noqa: F401
 
 from . import utils as pyUtils
 

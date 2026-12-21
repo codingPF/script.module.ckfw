@@ -17,17 +17,20 @@ from . import utils as pyUtils
 
 class KodiUI(object):
 
+    # sort methods for pSortMethods (the addons need no xbmcplugin)
+    SORT_UNSORTED = xbmcplugin.SORT_METHOD_UNSORTED
+    SORT_TITLE = xbmcplugin.SORT_METHOD_TITLE
+    SORT_DATE = xbmcplugin.SORT_METHOD_DATE
+    SORT_DATEADDED = xbmcplugin.SORT_METHOD_DATEADDED
+    SORT_DURATION = xbmcplugin.SORT_METHOD_DURATION
     # art types that get the icon of an item
     ART_TYPES = ('thumb', 'icon', 'banner', 'fanart', 'clearart', 'clearlogo')
 
     @staticmethod
     def _seconds(value):
         """ Duration in seconds as int (from int, float or text), None if missing or invalid """
-        try:
-            seconds = int(float(value))
-        except (TypeError, ValueError):
-            return None
-        return seconds if seconds > 0 else None
+        seconds = pyUtils.int_or_none(value)
+        return seconds if seconds is not None and seconds > 0 else None
 
     @staticmethod
     def _aired(value):
@@ -43,13 +46,14 @@ class KodiUI(object):
             return None
         try:
             if isinstance(value, numbers.Real) and not isinstance(value, bool):
-                return datetime.datetime.fromtimestamp(int(value))
+                return pyUtils.local_datetime_from_epoch(value)
             text = pyUtils.py2_decode(value).strip()
             if text.isdigit() and len(text) != 8:
                 # epoch seconds as text (a date is never written without separators)
-                return datetime.datetime.fromtimestamp(int(text))
+                return pyUtils.local_datetime_from_epoch(text)
             if len(text) == 10:
-                return datetime.datetime(int(text[0:4]), int(text[5:7]), int(text[8:10]))
+                day = pyUtils.date_from_iso(text)
+                return None if day is None else datetime.datetime(day.year, day.month, day.day)
             if len(text) >= 19 and text[4] == '-' and text[7] == '-' and text[10] in ' T' \
                     and text[13] == ':' and text[16] == ':':
                 # the usual format without strptime (slow, many items)
@@ -68,7 +72,7 @@ class KodiUI(object):
 
             pContentType(str, optional): content of the listing ('', 'video', 'movies', 'audio', ...)
 
-            pSortMethods(list, optional): xbmcplugin.SORT_METHOD_* offered to the user.
+            pSortMethods(list, optional): KodiUI.SORT_* (xbmcplugin.SORT_METHOD_*) offered to the user.
                 Default: unsorted, title, date, date added, duration
 
             pCacheToDisc(bool, optional): let Kodi cache the listing
@@ -92,13 +96,8 @@ class KodiUI(object):
         self.logger = pLogger if pLogger is not None else pAddon.createLogger('KodiUI')
         self.plotFromTitle = pPlotFromTitle
         #
-        self.allSortMethods = [
-            xbmcplugin.SORT_METHOD_UNSORTED,
-            xbmcplugin.SORT_METHOD_TITLE,
-            xbmcplugin.SORT_METHOD_DATE,
-            xbmcplugin.SORT_METHOD_DATEADDED,
-            xbmcplugin.SORT_METHOD_DURATION
-        ]
+        self.allSortMethods = [self.SORT_UNSORTED, self.SORT_TITLE, self.SORT_DATE, self.SORT_DATEADDED,
+                               self.SORT_DURATION]
         if pSortMethods is not None:
             self.allSortMethods = pSortMethods
         #
@@ -262,7 +261,7 @@ class KodiUI(object):
             totalItems=len(self.listItems)
         )
         #
-        xbmcplugin.endOfDirectory(handle, cacheToDisc=self.cacheToDisc)
+        self.addon.endOfDirectory(self.cacheToDisc)
         #
         self.logger.debug('generated {} item(s) in {} sec', len(self.listItems), round(time.time() - self.startTime, 4))
         # a second listing with this object starts empty
