@@ -122,6 +122,10 @@ class Kodi(Singleton):
     def getAddonPath(self):
         return addonPaths.getAddonInfo('path')
 
+    def getIconPath(self, pName):
+        """ Path of an image in resources/icons of the addon """
+        return pyUtils.createPath((self.getAddonPath(), 'resources', 'icons', pName))
+
     ## kodi helper
     def getKodiVersion(self):
         """

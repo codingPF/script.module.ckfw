@@ -19,6 +19,10 @@ except ImportError:  # Python 2
 from . import utils as pyUtils
 
 
+class CachedHttpError(Exception):
+    """ A url that failed with a 4xx http error before (Loader with pCacheHttpError) """
+
+
 class WebResource(object):
     """
     Download url
@@ -128,6 +132,19 @@ class WebResource(object):
         self.logger.debug('retrieveAsString {} byte(s) ({} received) in {} sec for {}', len(outputString), received, round(time.time() - self.startTime, 4), self.url)
         return outputString
 
+    def retrieveAsText(self, pEncoding='utf-8'):
+        """ Downloads the url as text (see retrieveAsString) """
+        return self.retrieveAsString().decode(pEncoding)
+
+    def retrieveAsJson(self):
+        """
+        Downloads the url as json, objects in the order of the text (utils.json_loads)
+
+        Raises:
+            ValueError: no json; see retrieveAsString
+        """
+        return pyUtils.json_loads(self.retrieveAsString())
+
     def _aborted(self):
         """ abortHook for the chunk reader: logs the abort """
         if self.abortHook():
@@ -141,3 +158,78 @@ class WebResource(object):
         zlib_header = len(head) > 1 and (ord(head[0:1]) * 256 + ord(head[1:2])) % 31 == 0 \
             and ord(head[0:1]) & 0x0F == 8
         return zlib.decompressobj(zlib.MAX_WBITS if zlib_header else -zlib.MAX_WBITS)
+
+
+class Loader(object):
+    """
+    Downloads urls as text or json (utf-8), optional with a cache (ckfw.cache.Cache).
+    A cache entry is {'data': text} or {'httpError': code}; anything else counts as missing.
+    Errors are not cached, except 4xx http errors on request (pCacheHttpError).
+    """
+
+    def __init__(self, pAddon, pCache=None, pAge=None, pProgressListener=None, pLogger=None):
+        """
+        Args:
+            pAddon(Kodi): the addon (logger, abort hook, progress dialog of WebResource)
+
+            pCache(Cache, optional): the cache, None: load always and keep nothing
+
+            pAge(int, optional): default maximum age of a cached answer in seconds.
+                Default: the cache time of pCache
+
+            pProgressListener(function, optional): see WebResource
+
+            pLogger(Logger, optional): Default: logger of the addon with topic 'Loader'
+        """
+        self.addon = pAddon
+        self.cache = pCache
+        self.age = pAge if pAge is not None else (pCache.cacheTime if pCache is not None else 0)
+        self.progressListener = pProgressListener
+        self.logger = pLogger if pLogger is not None else pAddon.createLogger('Loader')
+
+    def loadText(self, pUrl, pHeader=None, pAge=None, pStore=True, pCacheHttpError=False):
+        """
+        The content of an url as text, from the cache if it is younger than pAge seconds
+
+        Args:
+            pUrl(str): the url
+
+            pHeader(dict, optional): http headers (added to WebResource.DEFAULT_HEADER)
+
+            pAge(int, optional): maximum age of a cached answer; 0 loads always. Default: the age of the loader
+
+            pStore(bool, optional): keep the answer in the cache. Default True
+
+            pCacheHttpError(bool, optional): remember a 4xx http error (CachedHttpError instead of a new request)
+
+        Raises:
+            CachedHttpError: the url failed before (pCacheHttpError)
+
+            HTTPError, URLError: network errors; Exception: abort
+        """
+        age = self.age if pAge is None else pAge
+        if self.cache is not None and age > 0:
+            cached = self.cache.get(pUrl, age)
+            if isinstance(cached, dict) and 'httpError' in cached:
+                raise CachedHttpError('HTTP Error {} (cached) for {}'.format(cached['httpError'], pUrl))
+            if isinstance(cached, dict) and 'data' in cached:
+                self.logger.debug('from cache {}', pUrl)
+                return cached['data']
+        try:
+            text = WebResource(self.addon, pUrl, pHeader, pProgressListener=self.progressListener).retrieveAsText()
+        except HTTPError as err:
+            if pCacheHttpError and self.cache is not None and 400 <= err.code < 500:
+                self.cache.set(pUrl, {'httpError': err.code})
+            raise
+        if self.cache is not None and pStore:
+            self.cache.set(pUrl, {'data': text})
+        return text
+
+    def loadJson(self, pUrl, pHeader=None, pAge=None, pStore=True, pCacheHttpError=False):
+        """
+        The content of an url as json (utils.json_loads); arguments as loadText
+
+        Raises:
+            ValueError: no json; see loadText
+        """
+        return pyUtils.json_loads(self.loadText(pUrl, pHeader, pAge, pStore, pCacheHttpError))

@@ -523,7 +523,7 @@ def url_to_string(url, chunk_size=65536, encoding='utf-8', timeout=10):
     from .webResource import WebResource
     resource = WebResource(None, url, pAbortHook=lambda: False, pProgressListener=lambda done, total: None,
                            pChunkSize=chunk_size, pTimeout=timeout, pLogger=getLogger('url_to_string'))
-    return resource.retrieveAsString().decode(encoding)
+    return resource.retrieveAsText(encoding)
 
 
 def url_retrieve(url, filename, reporthook=None, chunk_size=65536, aborthook=None, timeout=10):
