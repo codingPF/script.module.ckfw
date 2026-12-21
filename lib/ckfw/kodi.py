@@ -205,6 +205,36 @@ class Kodi(Singleton):
             listitem.setSubtitles(pSubTitle)
         xbmcplugin.setResolvedUrl(self._addon_handle, True, listitem)
 
+    def playFailed(self, pMessage=None):
+        """
+        Ends a play call without video (Kodi does not wait endlessly)
+
+        Args:
+            pMessage(str|int, optional): text or string id of a notification, None for none
+        """
+        xbmcplugin.setResolvedUrl(self._addon_handle, False, xbmcgui.ListItem(offscreen=True))
+        if pMessage is not None:
+            self.showNotification(pMessage)
+
+    def showNotification(self, pMessage, pHeading=None, pTimeMs=5000):
+        """
+        Shows a notification (Kodi builtin Notification)
+
+        Args:
+            pMessage(str|int): text or string id
+
+            pHeading(str|int, optional): text or string id, default the name of the addon
+
+            pTimeMs(int, optional): display time in milliseconds. Default 5000
+        """
+        heading = addonPaths.getAddonInfo('name') if pHeading is None else self._text(pHeading)
+        # in quotes: commas stay in the text; a double quote would end the parameter
+        message = u'Notification("{0}","{1}",{2})'.format(
+            pyUtils.py2_decode(heading).replace('"', "'"),
+            pyUtils.py2_decode(self._text(pMessage)).replace('"', "'"),
+            int(pTimeMs))
+        self.executebuiltin(pyUtils.py2_encode(message))
+
     ## skin stuff
     def getSkinName(self):
         return xbmc.getSkinDir()

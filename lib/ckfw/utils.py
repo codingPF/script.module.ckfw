@@ -12,21 +12,29 @@ import calendar
 import datetime
 import io
 import json
+import numbers
 import os
 import re
 import stat
 import sys
 import time
 import zlib
+# Kodi runs every plugin call in a new interpreter of the same process: without this import at load
+# time strptime may fail in a later call ("'NoneType' object is not callable", ImportError _strptime)
+import _strptime  # noqa: F401  pylint: disable=unused-import
+from collections import OrderedDict
 from contextlib import closing
 try:
     # Python 3.x
     from urllib.parse import urlencode
     from urllib.request import urlopen
+    from html import unescape as _html_unescape
 except ImportError:
     # Python 2.x
     from urllib import urlencode
     from urllib2 import urlopen
+    from HTMLParser import HTMLParser
+    _html_unescape = HTMLParser().unescape
 
 #########################################################################
 # PYTHON 2 / 3 compatibility
@@ -131,6 +139,44 @@ def epoch_from_timestamp(pTimestampString, pTsPatter='%Y-%m-%dT%H:%M:%S.%f%z'):
     return int(time.mktime(naive.timetuple()))
 
 
+_ISO_DATE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})$')
+
+
+def date_from_iso(pText):
+    """
+    Day of a text 'YYYY-MM-DD' (without strptime, see the import of _strptime).
+
+    Returns:
+        datetime.date: the day, None if the text is no valid day
+    """
+    if not isinstance(pText, (TEXT_TYPE, str)):
+        return None
+    match = _ISO_DATE.match(pText)
+    if match is None:
+        return None
+    try:
+        return datetime.date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+
+
+def local_time_from_epoch(pEpoch):
+    """
+    Local time 'YYYY-MM-DD HH:MM:SS' of epoch seconds (number or digits as text).
+
+    Returns:
+        str: the local time as text, None if the value is no valid epoch
+        (e.g. milliseconds: Python 3 raises OSError on Windows, ValueError or OverflowError elsewhere)
+    """
+    if isinstance(pEpoch, bool) or not isinstance(pEpoch, (numbers.Real, TEXT_TYPE, str)) or pEpoch == '':
+        return None
+    try:
+        local = datetime.datetime.fromtimestamp(int(float(pEpoch)))
+        return py2_decode(local.strftime('%Y-%m-%d %H:%M:%S'))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def datetime_from_utc_to_local(utc_datetime):
     """
     Convert a UTC datetime to local time (naive datetime).
@@ -171,6 +217,24 @@ def extractJsonValue(rootElement, *args):
         else:
             return None
     return root
+
+
+def json_loads(pText):
+    """
+    Parse a json text. Objects keep the order of the text, also in Python 2
+    (there as OrderedDict, a dict).
+
+    Raises:
+        ValueError: no json
+    """
+    if PY2:
+        return json.loads(pText, object_pairs_hook=OrderedDict)
+    return json.loads(pText)
+
+
+def html_unescape(pText):
+    """ Text with html entities (&amp;, &quot;, &#252;, ...) replaced by their characters """
+    return _html_unescape(py2_decode(pText))
 
 
 def loadJson(filename):
