@@ -130,12 +130,19 @@ class KodiUI(object):
             self.addDirectoryItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pIcon=e.image)
 
     def addItems(self, pDataArray, pmode=None):
-        """ A playable item for each entry (attributes mode, id, title, channel, aired, duration, image, url) """
+        """
+        A playable item for each entry (attributes mode, id, title, channel, aired, duration, image, url).
+        An entry with downloadUrl gets the context menu entry "Download" (Kodi.downloadContextMenu,
+        mode downloadMode, default Kodi.DOWNLOAD_MODE).
+        """
         debug = self.logger.isDebug()
         for e in pDataArray:
             if debug:
                 self.logger.debug('addItems {} : {} - {} - {} - {} - {} - {} - {}', (pmode or e.mode), e.id, e.title, e.channel, e.aired, e.duration, e.image, e.url)
-            self.addListItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pPlot=e.title if self.plotFromTitle else None, pDuration=e.duration, pAired=e.aired, pIcon=e.image)
+            downloadUrl = getattr(e, 'downloadUrl', None)
+            cm = self.addon.downloadContextMenu(e.title, downloadUrl, getattr(e, 'downloadMode', None)) if downloadUrl else None
+            self.addListItem(pTitle=e.title, pUrl=self._entryUrl(e, pmode), pPlot=e.title if self.plotFromTitle else None, pDuration=e.duration, pAired=e.aired, pIcon=e.image,
+                             pContextMenu=cm)
 
     ######################################
 

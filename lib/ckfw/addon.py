@@ -33,11 +33,21 @@ class FrameworkString(int):
 # texts of the framework
 PROGRESS_HEADING = FrameworkString(30900)
 AIRED_FORMAT = FrameworkString(30901)
+DOWNLOAD = FrameworkString(30902)
+DOWNLOADING = FrameworkString(30903)
+DOWNLOAD_DONE = FrameworkString(30904)
+DOWNLOAD_FAILED = FrameworkString(30905)
+DOWNLOAD_NO_FOLDER = FrameworkString(30906)
 
 # used if the framework is not installed as an addon (e.g. copied into an addon)
 _FRAMEWORK_FALLBACK = {
     30900: u'Progress',
     30901: u'Airdate: {0:s}[CR][CR]',
+    30902: u'Download',
+    30903: u'Downloading',
+    30904: u'Download finished',
+    30905: u'Download failed',
+    30906: u'No download folder set (settings of the addon)',
 }
 
 _frameworkLock = threading.Lock()

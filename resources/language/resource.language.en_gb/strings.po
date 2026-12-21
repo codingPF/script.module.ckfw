@@ -20,3 +20,23 @@ msgstr ""
 msgctxt "#30901"
 msgid "Airdate: {0:s}[CR][CR]"
 msgstr ""
+
+msgctxt "#30902"
+msgid "Download"
+msgstr ""
+
+msgctxt "#30903"
+msgid "Downloading"
+msgstr ""
+
+msgctxt "#30904"
+msgid "Download finished"
+msgstr ""
+
+msgctxt "#30905"
+msgid "Download failed"
+msgstr ""
+
+msgctxt "#30906"
+msgid "No download folder set (settings of the addon)"
+msgstr ""

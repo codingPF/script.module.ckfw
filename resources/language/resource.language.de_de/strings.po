@@ -20,3 +20,23 @@ msgstr "Fortschritt"
 msgctxt "#30901"
 msgid "Airdate: {0:s}[CR][CR]"
 msgstr "Ausgestrahlt: {0:s}[CR][CR]"
+
+msgctxt "#30902"
+msgid "Download"
+msgstr "Download"
+
+msgctxt "#30903"
+msgid "Downloading"
+msgstr "Wird heruntergeladen"
+
+msgctxt "#30904"
+msgid "Download finished"
+msgstr "Download fertig"
+
+msgctxt "#30905"
+msgid "Download failed"
+msgstr "Download fehlgeschlagen"
+
+msgctxt "#30906"
+msgid "No download folder set (settings of the addon)"
+msgstr "Kein Download-Ordner eingestellt (Einstellungen des Addons)"

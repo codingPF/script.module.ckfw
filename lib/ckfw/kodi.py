@@ -14,6 +14,7 @@ call), or from the argv given to the constructor.
 Runs on Kodi 18 (Python 2.7) to Kodi 22.
 SPDX-License-Identifier: MIT
 """
+import os
 import re
 import sys
 import xbmc
@@ -254,6 +255,93 @@ class Kodi(Singleton):
             pyUtils.py2_decode(self._text(pMessage)).replace('"', "'"),
             int(pTimeMs))
         self.executebuiltin(pyUtils.py2_encode(message))
+
+    ## download
+    # setting of the addon with the download folder (type folder, may be special://)
+    DOWNLOAD_SETTING = 'downloadPath'
+    # mode of the plugin call that downloads (parameters targetUrl and filename)
+    DOWNLOAD_MODE = 'download'
+    # streams (playlists of segments) cannot be loaded as one file
+    STREAM_EXTENSIONS = ('.m3u8', '.mpd', '.ism', '.f4m')
+
+    def downloadContextMenu(self, pTitle, pUrl, pMode=None):
+        """
+        Context menu with the entry "Download" for addItems/addListItem (pContextMenu).
+        The entry calls the plugin with mode pMode, targetUrl and filename; the addon
+        handles DOWNLOAD_MODE with runDownload().
+
+        Args:
+            pTitle(str): title, gives the file name
+
+            pUrl(str): the file to load, or what the handler of pMode resolves
+
+            pMode(str, optional): mode of the call. Default DOWNLOAD_MODE
+
+        Returns:
+            list: [(text, action)], [] without url or for a stream (STREAM_EXTENSIONS)
+        """
+        if not pUrl or self._extension(pUrl).lower() in self.STREAM_EXTENSIONS:
+            return []
+        url = self.generateUrl({'mode': pMode or self.DOWNLOAD_MODE, 'targetUrl': pUrl,
+                                'filename': pyUtils.file_cleanupname(pTitle or 'download')})
+        return [(addonPaths.localize(addonPaths.DOWNLOAD), 'RunPlugin({})'.format(url))]
+
+    def runDownload(self, pUrl=None):
+        """
+        Handles a call of the download menu entry (parameters targetUrl and filename)
+
+        Args:
+            pUrl(str, optional): the file to load instead of targetUrl (e.g. resolved by the addon)
+
+        Returns:
+            bool: True if the file was loaded
+        """
+        return self.download(pUrl or self.getParameters('targetUrl'), self.getParameters('filename'))
+
+    def download(self, pUrl, pFilename):
+        """
+        Loads a file into the download folder (setting DOWNLOAD_SETTING) with a progress
+        dialog; the extension of the url is added to a file name without one. The result is
+        shown as notification; on an error or abort no (half) file remains.
+
+        Args:
+            pUrl(str): url of the file
+
+            pFilename(str): file name (without folder)
+
+        Returns:
+            bool: True if the file was loaded
+        """
+        folder = self.getSetting(self.DOWNLOAD_SETTING)
+        if not folder:
+            self.showNotification(addonPaths.DOWNLOAD_NO_FOLDER)
+            return False
+        if not pUrl:
+            self.logger.error('download without url')
+            self.showNotification(addonPaths.DOWNLOAD_FAILED)
+            return False
+        name = pyUtils.file_cleanupname(pFilename or 'download')
+        if not os.path.splitext(name)[1]:
+            name += self._extension(pUrl)
+        target = pyUtils.createPath((self.translatePath(folder), name))
+        self.logger.info('download {} to {}', pUrl, target)
+        progress = self.getProgressDialog()
+        progress.create(addonPaths.DOWNLOADING, name)
+        try:
+            pyUtils.url_retrieve(pUrl, target, reporthook=progress.update, aborthook=self.getAbortHook())
+        except Exception as err:  # pylint: disable=broad-except
+            self.logger.error('download failed {}: {!r}', pUrl, err)
+            self.showNotification(addonPaths.DOWNLOAD_FAILED)
+            return False
+        finally:
+            progress.close()
+        self.showNotification(addonPaths.DOWNLOAD_DONE)
+        return True
+
+    @staticmethod
+    def _extension(pUrl):
+        """ Extension of the path of an url ('.mp4'), '' without """
+        return os.path.splitext(pUrl.split('?')[0].split('#')[0])[1]
 
     ## skin stuff
     def getSkinName(self):
