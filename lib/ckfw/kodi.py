@@ -173,6 +173,18 @@ class Kodi(Singleton):
             self._monitor = xbmc.Monitor()
         return self._monitor.abortRequested
 
+    def release(self):
+        """
+        Frees the Kodi objects kept by the framework (Addon, Monitor) and forgets the
+        singleton instances. Call it once at the end of a plugin call (try/finally):
+        Kodi 18 logs a warning for each script that leaves such objects in memory.
+        The instance must not be used afterwards.
+        """
+        self._monitor = None
+        self._addonClass = None
+        addonPaths.clear()
+        Singleton.clear_instances()
+
     ## Other wrappers
     def getParameters(self, pName=None, default=None):
         """

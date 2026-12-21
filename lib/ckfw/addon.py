@@ -172,7 +172,7 @@ class AddonContext(object):
     def clear(self):
         """
         Forget the Addon object (if it was not given), everything read from it and the
-        Addon object of the framework. Meant for tests.
+        Addon object of the framework. Used by Kodi.release() at the end of a call and by tests.
         """
         with self._lock:
             if not self._injected:
