@@ -42,7 +42,7 @@ DOWNLOAD_NO_FOLDER = FrameworkString(30906)
 # used if the framework is not installed as an addon (e.g. copied into an addon)
 _FRAMEWORK_FALLBACK = {
     30900: u'Progress',
-    30901: u'Airdate: {0:s}[CR][CR]',
+    30901: u'Airdate: {0:%Y-%m-%d %H:%M}[CR][CR]',
     30902: u'Download',
     30903: u'Downloading',
     30904: u'Download finished',

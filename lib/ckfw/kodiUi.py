@@ -78,9 +78,10 @@ class KodiUI(object):
             pCacheToDisc(bool, optional): let Kodi cache the listing
 
             pAiredFormat(str|int|None, optional): text put before the plot of items with
-                an air date, '{}' is the date. A text or a numerical id of a localized
+                an air date, '{}' is the date as datetime ('{}' gives 'YYYY-MM-DD HH:MM:SS',
+                '{0:%d.%m.%Y %H:%M}' a strftime format). A text or a numerical id of a localized
                 text of the addon; None or '': nothing.
-                Default: 'Airdate: {0:s}[CR][CR]' of the framework (30901)
+                Default: 'Airdate: {0:%Y-%m-%d %H:%M}[CR][CR]' of the framework (30901)
 
             pModeParam(str, optional): url parameter for the mode in addDirectories/addItems
 
@@ -235,7 +236,7 @@ class KodiUI(object):
             if aired is not None:
                 airedstring = pyUtils.py2_decode(aired.strftime('%Y-%m-%d %H:%M:%S'))  # YYYY-MM-DD HH:MM:SS
                 if self.airedFormat:
-                    plot = self.airedFormat.format(airedstring) + plot
+                    plot = self.airedFormat.format(aired) + plot
             #
             if self.addon.getKodiVersion() < 20:
                 self._setInfoLabels(listItem, pTitle, sortTitle, plot, duration, aired, airedstring)

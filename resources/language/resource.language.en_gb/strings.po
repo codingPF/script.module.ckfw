@@ -18,7 +18,7 @@ msgid "Progress"
 msgstr ""
 
 msgctxt "#30901"
-msgid "Airdate: {0:s}[CR][CR]"
+msgid "Airdate: {0:%Y-%m-%d %H:%M}[CR][CR]"
 msgstr ""
 
 msgctxt "#30902"
