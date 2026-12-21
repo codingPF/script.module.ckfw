@@ -170,9 +170,16 @@ class Kodi(Singleton):
         xbmc.executebuiltin(builtin)
 
     def getAbortHook(self):
+        """
+        Function without arguments: True if Kodi wants to quit. The xbmc.Monitor is created on the
+        first call and kept only here, so release() frees it even if an addon keeps the hook.
+        """
+        return self._abortRequested
+
+    def _abortRequested(self):
         if self._monitor is None:
             self._monitor = xbmc.Monitor()
-        return self._monitor.abortRequested
+        return self._monitor.abortRequested()
 
     def release(self):
         """
@@ -301,13 +308,13 @@ class Kodi(Singleton):
     def download(self, pUrl, pFilename):
         """
         Loads a file into the download folder (setting DOWNLOAD_SETTING) with a progress
-        dialog; the extension of the url is added to a file name without one. The result is
+        dialog; the extension of the url is added unless the name ends with it. The result is
         shown as notification; on an error or abort no (half) file remains.
 
         Args:
             pUrl(str): url of the file
 
-            pFilename(str): file name (without folder)
+            pFilename(str): file name (without folder); the extension of the url is added if missing
 
         Returns:
             bool: True if the file was loaded
@@ -321,8 +328,10 @@ class Kodi(Singleton):
             self.showNotification(addonPaths.DOWNLOAD_FAILED)
             return False
         name = pyUtils.file_cleanupname(pFilename or 'download')
-        if not os.path.splitext(name)[1]:
-            name += self._extension(pUrl)
+        # a dot in the title ('17. Dezember') is no extension: add the one of the url if it differs
+        extension = self._extension(pUrl)
+        if extension and not name.lower().endswith(extension.lower()):
+            name += extension
         target = pyUtils.createPath((self.translatePath(folder), name))
         self.logger.info('download {} to {}', pUrl, target)
         progress = self.getProgressDialog()
