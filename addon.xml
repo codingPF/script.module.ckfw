@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="script.module.ckfw" name="CodingPF Kodi Framework" version="1.0.1" provider-name="codingPF">
+<addon id="script.module.ckfw" name="CodingPF Kodi Framework" version="1.1.0" provider-name="codingPF">
     <requires>
         <import addon="xbmc.python" version="3.0.0"/>
     </requires>
@@ -10,13 +10,21 @@
         <description lang="de_DE">CodingPF Kodi Framework</description>
         <description lang="en_GB">CodingPF Kodi Framework</description>
         <news>
+v1.1.0
+- Kodi 18 to 22, Python 2.7 and 3
+- new cache module (file and memory cache, permanent store)
+- Loader: download as text or json with optional file cache
+- shared helpers for json, dates and html entities
+- notifications and failed play calls in the framework
+- own strings for default titles and air date
+- many fixes in logger, params, sqliteDB, webResource, kodiUI and progress dialog
 v1.0.0
 - init
 		</news>
         <platform>all</platform>
         <language>de en</language>
         <license>MIT</license>
-        <source>https://github.com/codingPF/plugin.video.newsApp</source>
+        <source>https://github.com/codingPF/script.module.ckfw</source>
         <email>j-doo@gmx.de</email>
 	    <assets>
 	      <icon>resources/icon.png</icon>
