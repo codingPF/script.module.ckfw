@@ -16,6 +16,7 @@ v1.1.0
 - Loader: download as text or json with optional file cache
 - shared helpers for json, dates and html entities
 - notifications and failed play calls in the framework
+- download for all addons (context menu, download folder setting)
 - own strings for default titles and air date
 - many fixes in logger, params, sqliteDB, webResource, kodiUI and progress dialog
 v1.0.0
