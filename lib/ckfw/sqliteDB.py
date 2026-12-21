@@ -6,6 +6,7 @@ Runs on Python 2.7 (Kodi 18) and Python 3 (Kodi 19+).
 The database is a cache: journal and sync are off for speed, reset() deletes the file.
 SPDX-License-Identifier: MIT
 """
+import os
 import threading
 import time
 import sqlite3
@@ -76,14 +77,24 @@ class SqliteDB(object):
         self.conn = None
 
     def reset(self):
-        """ Closes the connection and deletes the database file """
+        """
+        Closes the connection and deletes the database file
+
+        Returns:
+            bool: True if the file is gone (deleted or not there), False if it could not be deleted (logged)
+        """
         try:
             self.exit()
         except Exception as err:
             self.logger.error('DB Reset close {}', err)
-        rt = pyUtils.file_remove(self.databaseFilename)
+        pyUtils.file_remove(self.databaseFilename)
         self.conn = None
-        self.logger.debug('DB Reset {}', rt)
+        rt = not os.path.exists(self.databaseFilename)
+        if rt:
+            self.logger.debug('DB Reset {}', self.databaseFilename)
+        else:
+            self.logger.error('DB Reset: file not deleted {}', self.databaseFilename)
+        return rt
 
     def getConnection(self):
         """ The open connection, opened on first use """
