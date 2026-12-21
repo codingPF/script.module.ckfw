@@ -229,15 +229,9 @@ class Kodi(Singleton):
             listitem.setSubtitles(pSubTitle)
         xbmcplugin.setResolvedUrl(self._addon_handle, True, listitem)
 
-    def endOfDirectory(self, pCacheToDisc=False, pUpdateListing=False):
-        """
-        Ends a listing (also an empty one, e.g. after a dialog)
-
-        Args:
-            pCacheToDisc(bool, optional): Kodi caches the listing
-            pUpdateListing(bool, optional): the listing replaces the current one (no new entry in the back history)
-        """
-        xbmcplugin.endOfDirectory(self._addon_handle, cacheToDisc=pCacheToDisc, updateListing=pUpdateListing)
+    def endOfDirectory(self, pCacheToDisc=False):
+        """ Ends a listing (also an empty one, e.g. after a dialog) """
+        xbmcplugin.endOfDirectory(self._addon_handle, cacheToDisc=pCacheToDisc)
 
     def playFailed(self, pMessage=None):
         """
