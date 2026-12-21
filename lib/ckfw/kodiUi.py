@@ -59,7 +59,7 @@ class KodiUI(object):
                 # the usual format without strptime (slow, many items)
                 return datetime.datetime(int(text[0:4]), int(text[5:7]), int(text[8:10]),
                                          int(text[11:13]), int(text[14:16]), int(text[17:19]))
-            return datetime.datetime.strptime(text[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S')
+            return pyUtils.strptime(text[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S')
         except (TypeError, ValueError, OverflowError, OSError, AttributeError):
             return None
 

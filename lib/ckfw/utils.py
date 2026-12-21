@@ -21,7 +21,7 @@ import time
 import xml.etree.ElementTree as ET
 import zlib
 # Kodi runs every plugin call in a new interpreter of the same process: without this import at load
-# time strptime may fail in a later call ("'NoneType' object is not callable", ImportError _strptime)
+# time strptime may fail in a later call (ImportError _strptime, import lock of another thread)
 import _strptime  # noqa: F401  pylint: disable=unused-import
 from collections import OrderedDict
 from contextlib import closing
@@ -111,6 +111,21 @@ def _tz_offset_seconds(pTz):
     return sign * (int(digits[:2]) * 3600 + int(digits[2:]) * 60)
 
 
+def strptime(pText, pPattern):
+    """
+    datetime.datetime.strptime that also works in later plugin calls of Kodi 18.
+
+    Python 2 datetime.strptime keeps the module _strptime of the first interpreter of the
+    process; in the next plugin call (new interpreter) that module is cleared and every call
+    fails ("'NoneType' object is not callable"). time.strptime imports it on each call.
+    Fractions of a second (%f) are dropped.
+
+    Raises:
+        ValueError: if the text does not match the pattern
+    """
+    return datetime.datetime(*time.strptime(pText, pPattern)[:6])
+
+
 def epoch_from_timestamp(pTimestampString, pTsPatter='%Y-%m-%dT%H:%M:%S.%f%z'):
     """
     Convert a timestamp string to epoch seconds (int).
@@ -134,9 +149,9 @@ def epoch_from_timestamp(pTimestampString, pTsPatter='%Y-%m-%dT%H:%M:%S.%f%z'):
         if match is None:
             raise ValueError('timezone missing in {}'.format(pTimestampString))
         offset = _tz_offset_seconds(match.group(1))
-        naive = datetime.datetime.strptime(text[:match.start()], pTsPatter[:-2])
+        naive = strptime(text[:match.start()], pTsPatter[:-2])
         return calendar.timegm(naive.timetuple()) - offset
-    naive = datetime.datetime.strptime(text, pTsPatter)
+    naive = strptime(text, pTsPatter)
     return int(time.mktime(naive.timetuple()))
 
 
