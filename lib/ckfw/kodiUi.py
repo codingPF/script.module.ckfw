@@ -255,8 +255,13 @@ class KodiUI(object):
         #
         self.listItems.append((pUrl, listItem, pFolder))
 
-    def render(self):
-        """ Passes all items to Kodi in one go and ends the listing """
+    def render(self, pUpdateListing=False):
+        """
+        Passes all items to Kodi in one go and ends the listing
+
+        Args:
+            pUpdateListing(bool, optional): the listing replaces the current one (no new entry in the back history)
+        """
         handle = self.addon.getAddonHandle()
         for method in self.allSortMethods:
             xbmcplugin.addSortMethod(handle, method)
@@ -269,7 +274,7 @@ class KodiUI(object):
             totalItems=len(self.listItems)
         )
         #
-        self.addon.endOfDirectory(self.cacheToDisc)
+        self.addon.endOfDirectory(self.cacheToDisc, pUpdateListing)
         #
         self.logger.debug('generated {} item(s) in {} sec', len(self.listItems), round(time.time() - self.startTime, 4))
         # a second listing with this object starts empty
